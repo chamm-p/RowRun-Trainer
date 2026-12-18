@@ -50,3 +50,32 @@ button {
     background-position: -48px 0;
   }
 }
+
+/* Rennen gegen den Plan: Ruderschlag und Laufschritt */
+@keyframes rower {
+  0%, 100% { transform: rotate(-28deg); }
+  40% { transform: rotate(22deg); }
+}
+@keyframes oar {
+  0%, 100% { transform: rotate(0deg); }
+  40% { transform: rotate(-85deg); }
+}
+@keyframes leg {
+  0%, 100% { transform: rotate(-32deg); }
+  50% { transform: rotate(28deg); }
+}
+@keyframes arm {
+  0%, 100% { transform: rotate(30deg); }
+  50% { transform: rotate(-30deg); }
+}
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+@keyframes waves {
+  from { transform: translateX(0); }
+  to { transform: translateX(-36px); }
+}
+.water-waves {
+  animation: waves 1.4s linear infinite;
+}

@@ -47,6 +47,9 @@ import { hrZone } from '../lib/zones'
 import { useHistory } from '../store/history'
 import type { PlanSession } from '../store/plan'
 import { fmtLevel, useProfile } from '../store/profile'
+import { useVideoChoice, useVideos } from '../store/videos'
+import { VideoPicker } from '../components/VideoPicker'
+import { VideoPlayer } from '../components/VideoPlayer'
 
 export default function Live() {
   const { kind: path } = useParams()
@@ -244,6 +247,7 @@ function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
       )}
 
       {kind === 'pm5' && <DamperHint workout={workout} />}
+      <VideoPicker kind={kind} />
 
       <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/90">
         Bridge <b>{dev.status.bridge}</b> ist noch nicht verbunden – das Training wird simuliert.
@@ -463,13 +467,22 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
       </p>
     </Card>
   ) : (
-    <GhostRace kind={kind} gap={gap} />
+    <GhostRace
+      kind={kind}
+      gap={gap}
+      distance={cur?.distance_m ?? 0}
+      spm={cur?.spm}
+      speed={cur?.speed_kmh}
+      finish={plannedDistanceAdj(workout, total, dev.adjust)}
+      paused={dev.phase === 'paused'}
+    />
   )
 
   return (
     <div className="mt-5 pb-24 md:pb-0">
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">
+          <TrainingVideo kind={kind} dev={dev} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">{metrics}</div>
 
           {/* iPhone/iPad hochkant: Rennen direkt unter den Werten */}
@@ -578,6 +591,38 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
         </div>
       </div>
     </div>
+  )
+}
+
+/** Gewähltes YouTube-Video: läuft nur bei Bewegung, beim Laufen im Verhältnis zum Tempo im Video. */
+function TrainingVideo({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
+  const choice = useVideoChoice((s) => s.choice[kind])
+  const { videos, loaded, load, update } = useVideos()
+  useEffect(() => {
+    if (!loaded) load().catch(() => {})
+  }, [loaded, load])
+  const video = videos.find((v) => v.id === choice && v.kind === kind)
+  if (!video) return null
+
+  const speed = dev.current?.speed_kmh ?? 0
+  const moving = dev.phase === 'running' && (kind === 'pm5' ? (dev.current?.spm ?? 0) > 0 || !dev.current : speed > 0.5)
+  const rate = kind === 'myrun' ? speed / video.base_speed_kmh : 1
+
+  return (
+    <VideoPlayer
+      youtubeId={video.youtube_id}
+      start={video.position_s}
+      playing={moving}
+      rate={rate}
+      onProgress={(pos, dur) => {
+        // Am Ende wieder von vorn beginnen
+        const position = dur && pos > dur - 15 ? 0 : Math.round(pos)
+        update(video.id, { position_s: position, duration_s: dur || null }).catch(() => {})
+      }}
+      onTitle={(title) => {
+        if (video.title === 'YouTube-Video' && title) update(video.id, { title: title.slice(0, 200) }).catch(() => {})
+      }}
+    />
   )
 }
 

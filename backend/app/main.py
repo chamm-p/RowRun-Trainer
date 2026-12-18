@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, settings, training
+from app.api import auth, settings, training, videos
 from app.config import get_settings
 from app.db import Base, SessionLocal, engine
 from app.security import set_secret
@@ -34,6 +34,7 @@ app = FastAPI(title=get_settings().app_name, lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(settings.router)
 app.include_router(training.router)
+app.include_router(videos.router)
 
 
 @app.get("/api/health")

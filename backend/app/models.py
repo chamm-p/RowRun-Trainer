@@ -133,3 +133,20 @@ class PlanSession(Base):
     status: Mapped[str] = mapped_column(String(12), default="planned")  # planned | done | skipped
     parts_done: Mapped[int] = mapped_column(Integer, default=0)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Video(Base):
+    """YouTube-Video als Kulisse fürs Training (meist Laufstrecken aus Läuferperspektive)."""
+
+    __tablename__ = "videos"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    youtube_id: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(8), default="myrun")  # pm5 | myrun
+    # Tempo, mit dem das Video aufgenommen wurde – bei diesem Tempo läuft es in Normalgeschwindigkeit
+    base_speed_kmh: Mapped[float] = mapped_column(Float, default=10.0)
+    position_s: Mapped[float] = mapped_column(Float, default=0.0)  # dort geht es beim nächsten Mal weiter
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
