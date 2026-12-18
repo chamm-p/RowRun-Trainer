@@ -47,19 +47,35 @@ in MQTT.
 ## 2. Bridges (Pi Zero 2W, **ohne Docker**)
 
 - Raspberry Pi OS Lite (64 bit), BlueZ, **Python 3 in einem venv**, gestartet als **systemd-Dienst**.
-- **Eine Codebasis für beide Pis.** Welches Gerät ein Pi bedient, steht in seiner `config.yaml`:
+- **Eine Codebasis für beide Pis.** Die `config.yaml` enthält nur zwei Angaben:
   ```yaml
-  bridge_id: pi-rower
-  device: pm5            # pm5 | myrun
-  device_address: AA:BB:CC:DD:EE:FF   # optional, sonst Scan nach Name
-  heart_rate:
-    enabled: true
-    source: garmin       # garmin | apple_watch | pm5
-    address: 11:22:33:44:55:66
-  mqtt:
-    host: mac-name.local
-    port: 1883
+  server: mac-name.local   # Zielserver (MQTT auf dem Mac), optional mit :Port
+  device: pm5              # pm5 | myrun
   ```
+  Alles andere ergibt sich automatisch oder wird in der Web-App eingestellt:
+  - Bridge-Name = Hostname des Pi (z. B. `zulu-rower`)
+  - Geräteadresse: wird automatisch gefunden (siehe unten)
+  - Pulssensor: wird pro Nutzer in der Web-App gekoppelt (Abschnitt 5)
+  - MQTT-Zugang: wird bei der ersten Anmeldung der Bridge vergeben (Abschnitt 15)
+
+### Automatische Geräteerkennung
+
+Die Bridge sucht selbst nach dem Gerätetyp aus der Config. Man muss keine Adressen ermitteln.
+
+| Gerät | Erkennungsmerkmal in der Bluetooth-Werbung |
+|---|---|
+| PM5 | Name beginnt mit `PM5` (z. B. `PM5 431234567`) oder Concept2-Service-UUID `CE060000-…` |
+| MyRun | FTMS-Service (`0x1826`) mit **Gerätetyp „Laufband“** in den Service-Daten. Fallback: FTMS/RSC-Gerät, das kein PM5 ist. Nach Phase 0 zusätzlich über den Namen des MyRun. |
+
+- **Mehrere Treffer:** Das Gerät mit dem stärksten Signal wird genommen. Dabei steht der Pi
+  ohnehin direkt am Gerät.
+- **Merken:** Das gefundene Gerät wird lokal gespeichert (`~/.zulu-bridge/state.json`) und
+  bei jedem Start zuerst gesucht. Erst wenn es länger nicht auftaucht, sucht die Bridge wieder breit.
+- **Neu suchen:** In der Web-App gibt es pro Bridge „Gerät neu suchen“. Die Bridge vergisst dann
+  das gemerkte Gerät.
+- Die Web-App zeigt pro Bridge: online, gefundenes Gerät (Name, Signal), verbunden ja/nein.
+- Die PM5-Erkennung über den Laufband-Typ ist wichtig, weil neuere PM5-Firmware eventuell
+  ebenfalls FTMS anbietet. Ohne den Typ-Filter könnte der Lauf-Pi den PM5 erwischen.
 - Bibliotheken: `bleak` (BLE), `paho-mqtt` (MQTT) und für den MyRun ggf. Bluetooth Classic
   über RFCOMM (siehe Abschnitt 4).
 - Aufgaben:
@@ -80,6 +96,11 @@ in MQTT.
 | `zulu/<bridge>/event` | `session_start`, `split`, `session_end` mit Summen | bei Ereignis |
 | `zulu/<bridge>/cmd` | Befehle vom Backend (`load_workout`, `set_speed`, `stop`) | bei Bedarf |
 | `zulu/<bridge>/cmd/ack` | Bestätigung und Fehler | bei Bedarf |
+| `zulu/<bridge>/scan` | Ergebnis einer Suche nach Pulssensoren (Name, Adresse, Signal) | auf Anfrage |
+| `zulu/enroll/<bridge>` | erste Anmeldung einer neuen Bridge (Abschnitt 15) | einmalig |
+
+Befehle über `cmd` zur Gerätesuche: `rediscover` (Gerät neu suchen), `scan_hr` (Pulssensoren
+in der Nähe suchen), `use_hr` (diesen Pulssensor für die laufende Session verbinden).
 
 Beispiel für `live`:
 ```json
@@ -105,7 +126,7 @@ Beim Laufband kommen stattdessen `speed_kmh`, `pace_s_per_km` und `incline_pct` 
 ## 4. Technogym MyRun
 
 - Die Verbindung zu Zwift hat funktioniert. Der MyRun stellt also standardisierte Daten bereit,
-  vermutlich **FTMS** (Fitness Machine Service) oder RSC. **In Phase 0 mit nRF Connect prüfen.**
+  vermutlich **FTMS** (Fitness Machine Service) oder RSC. **In Phase 0 mit dem Testskript prüfen.**
 - **Steuerung (inoffiziell):** Das Open-Source-Projekt **qdomyos-zwift** („QZ“) unterstützt den
   MyRun und kann ihn soweit bekannt auch steuern. Dabei wird anscheinend teilweise
   Bluetooth Classic (RFCOMM, serielles Protokoll) statt BLE verwendet.
@@ -139,6 +160,29 @@ Apple Watch (mit App) und jeder Brustgurt ohne weiteren Aufwand. In Phase 0 beid
 Der PM5 kann einen BLE-Pulssensor auch selbst koppeln. Das ist eine Alternative auf dem
 Ruderergometer, falls zwei Verbindungen den Pi überfordern.
 
+### Pulssensor über die Web-App koppeln
+
+Der Pulssensor gehört zu einer **Person**, nicht zu einem Pi. Deshalb wird er im Profil
+eingestellt und nicht in der Config der Bridge.
+
+1. In der Web-App unter *Profil → Pulssensor* auf „Suchen“ tippen und die Übertragung an der Uhr
+   starten.
+2. Das Backend schickt `scan_hr` an alle Bridges. Diese suchen ca. 15 s nach Geräten mit
+   Herzfrequenz-Service und melden die Treffer.
+3. Die App zeigt die Liste (Name, Signalstärke, welcher Pi ihn sieht). Man wählt seinen Sensor
+   aus und kann ihn benennen („Meine Garmin“). Mehrere Sensoren pro Person sind möglich.
+4. Beim Training schickt das Backend der aktiven Bridge `use_hr` mit dem Sensor der Person,
+   die trainiert. Die Bridge verbindet sich nur dann und trennt nach der Session wieder.
+5. Die Live-Ansicht zeigt den Pulsstatus (verbunden / nicht gefunden) mit „Erneut versuchen“.
+
+**Wichtig für die Apple Watch:** iPhone und Apple Watch wechseln ihre Bluetooth-Adresse
+regelmäßig (Datenschutz). Ein Sensor wird deshalb über **Adresse und Name** wiedererkannt:
+zuerst die gespeicherte Adresse, sonst der gespeicherte Name. Die Garmin hat in der Regel eine
+feste Adresse. Phase 0 prüft, wie sich beide Uhren verhalten.
+
+Option für einen einzelnen Nutzer: „Jeden Pulssensor in der Nähe verwenden“. Das ist bequem,
+bei mehreren Personen im Raum aber nicht eindeutig.
+
 ---
 
 ## 6. Backend (Docker auf dem Mac)
@@ -159,7 +203,9 @@ Ruderergometer, falls zwei Verbindungen den Pi überfordern.
 | Tabelle | Zweck |
 |---|---|
 | `users` | Keycloak-`sub` (eindeutige ID), Anzeigename, Profil, Geburtsjahr, Max-/Ruhepuls, Zonen, Höchstgeschwindigkeit Laufband |
-| `devices` | PM5, MyRun, Pulssensoren; aktueller Nutzer pro Gerät |
+| `bridges` | Pi-Name, Gerätetyp, freigegeben ja/nein, zuletzt online, gefundenes Gerät |
+| `devices` | PM5, MyRun (automatisch erkannt); aktueller Nutzer pro Gerät |
+| `hr_sensors` | Pulssensoren pro Nutzer: Anzeigename, Bluetooth-Name, letzte Adresse |
 | `sessions` | Nutzer, Gerät, Typ, Start/Ende, Summen (Distanz, Zeit, Ø-Pace, Ø-Watt, Ø-Puls), Bezug zum Plan |
 | `samples` | Zeitreihe (TimescaleDB-Hypertable) |
 | `splits` | Splits und Intervalle einer Session |
@@ -304,7 +350,7 @@ Frontend am Mac ohne Pi und Gerät entwickeln.
 
 | Phase | Ziel | Ergebnis |
 |---|---|---|
-| **0 – Machbarkeit** | Pis einrichten; PM5 per Python auslesen; MyRun scannen (FTMS oder RFCOMM?) und QZ-Code sichten; Puls von Garmin und Apple Watch per BLE-HRS empfangen | Klarheit über alle drei Bluetooth-Wege |
+| **0 – Machbarkeit** | Pis einrichten; **automatische Erkennung** von PM5 und MyRun prüfen; PM5 per Python auslesen; MyRun-Services ermitteln (FTMS oder RFCOMM?) und QZ-Code sichten; Puls von Garmin und Apple Watch per BLE-HRS empfangen und prüfen, ob ihre Adressen gleich bleiben | Klarheit über alle drei Bluetooth-Wege und die Erkennungsregeln |
 | **1 – MVP Rudern** | PM5-Bridge, Docker-Stack (MQTT, DB, Backend, Frontend mit nginx), **Login-Gerüst nach Cura-Vorlage mit lokalem Login** (Keycloak-Code vorhanden, per Umgebungsvariablen noch aus), Live-Ansicht Rudern, Sessions speichern; Zugriff über `http://<mac>.local` | Rudern live auf dem iPad, Daten bleiben erhalten und gehören einem Nutzer |
 | **2 – Laufen + Historie** | MyRun-Bridge (lesen), Live-Ansicht Laufen, Historie, Fortschrittsdiagramme, Puls | Beide Geräte, Fortschritt sichtbar |
 | **3 – Pläne** | Zonen, Vorlagen, Editor, Vorschläge, Workout-Upload zum PM5, Ziele in der Live-Ansicht | Training nach Plan |
@@ -384,7 +430,16 @@ cura-stro ist für einen Nutzer gebaut: Jeder neue Keycloak-Nutzer wird dort Adm
   automatisch an. Passwörter verwaltet Keycloak.
 - **Bridges melden sich nicht bei Keycloak an.** Sie authentifizieren sich am MQTT-Broker mit
   eigenem Benutzernamen und Passwort pro Pi (Mosquitto-ACL: jede Bridge darf nur ihre eigenen
-  Themen schreiben bzw. lesen).
+  Themen schreiben bzw. lesen). Diese Zugangsdaten stehen **nicht** in der Config, sondern
+  werden bei der Freigabe vergeben:
+  1. Eine neue Bridge meldet sich beim ersten Start über einen eingeschränkten Anmelde-Zugang,
+     der nur auf `zulu/enroll/<bridge>` schreiben darf.
+  2. In der Web-App erscheint „Neue Bridge `zulu-rower` (PM5) – zulassen?“. Freigeben darf nur
+     `zulu-admin`.
+  3. Das Backend legt im Broker eigene Zugangsdaten für diese Bridge an (Mosquitto
+     „Dynamic Security“) und schickt sie ihr. Die Bridge speichert sie lokal und nutzt ab dann nur noch diese.
+  - Bis Phase 3b (nur Heimnetz) reicht als vereinfachte Variante ein gemeinsamer
+    Bridge-Zugang ohne Freigabe; die Freigabe kommt spätestens mit HTTPS und Keycloak.
 - **Session-Zuordnung:** Wer in der App auf „Training starten“ tippt, wird zum aktiven Nutzer
   des Geräts. Alle Daten der Bridge gehören dann zu dieser Person, bis die Session endet.
 

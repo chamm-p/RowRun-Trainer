@@ -11,9 +11,17 @@ Datum der Tests: ____
 | Selbsttest bestanden | ☐ | ☐ |
 | WLAN stabil während 30-Minuten-Test | ☐ | ☐ |
 
+## Automatische Erkennung (`find`)
+
+| | Erkannt | Begründung laut Skript | Richtiges Gerät gewählt |
+|---|---|---|---|
+| PM5 | ☐ | | ☐ |
+| MyRun | ☐ | | ☐ |
+| Pulssensor | ☐ | | ☐ |
+
 ## PM5
 
-- [ ] Gerät wird im Scan gefunden (Name: ____)
+- [ ] Wird automatisch gefunden (Name: ____)
 - [ ] Verbindung klappt ohne Kopplung
 - [ ] Zeit und Distanz stimmen mit der Anzeige überein
 - [ ] Pace/500 m, SPM und Watt stimmen
@@ -52,6 +60,8 @@ Datum der Tests: ____
 | gleichzeitig mit PM5 auf zulu-rower | ☐ | ☐ |
 | gleichzeitig mit MyRun auf zulu-runner | ☐ | ☐ |
 | Verbindung bleibt 30 Minuten stabil | ☐ | ☐ |
+| Adresse bleibt nach Neustart der Übertragung gleich | ☐ | ☐ |
+| Name bleibt gleich (Name: ____) | ☐ | ☐ |
 
 ## Entscheidungen für Phase 1
 

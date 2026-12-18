@@ -81,19 +81,31 @@ Alle Befehle auf dem Pi im Ordner `~/zulu-tools`. Abkürzung für diese Anleitun
 > Wichtig: Andere Apps (ErgData, Zwift, Technogym-App) dürfen während des Tests **nicht**
 > mit dem Gerät verbunden sein. Am einfachsten die Bluetooth-Verbindung am iPhone/iPad trennen.
 
-### 3.1 Umgebung scannen
+Adressen muss man nicht ermitteln: Das Skript erkennt die Geräte automatisch, mit denselben
+Regeln, die später die Bridge verwendet. Phase 0 prüft, ob diese Regeln an deinen Geräten greifen.
+
+### 3.1 Automatische Erkennung prüfen
+
+Alle Geräte einschalten (PM5 aufwecken, MyRun an, Pulsübertragung an der Uhr starten), dann:
 
 ```bash
-.venv/bin/python zulu_probe.py scan --timeout 15
+.venv/bin/python zulu_probe.py find
 ```
 
-Geräte mit erkannten Services werden markiert: `⭐ PM5`, `⭐ FTMS`, `⭐ RSC`, `⭐ Puls`.
+Für PM5, Laufband und Pulssensor zeigt das Skript, welches Gerät es wählen würde und warum
+(z. B. „Name beginnt mit PM5“ oder „FTMS-Gerätetyp Laufband“).
+Steht bei einem Treffer **„unsicher“** oder wird ein Gerät nicht gefunden, bitte zusätzlich
+die vollständige Liste speichern, damit die Regeln angepasst werden können:
+
+```bash
+.venv/bin/python zulu_probe.py scan --all --timeout 20
+```
 
 ### 3.2 PM5 (auf `zulu-rower`)
 
 1. PM5 aufwecken (eine Taste drücken). Falls er nicht gefunden wird: im PM5-Menü
    *Connect* bzw. *Verbinden* öffnen.
-2. Live-Daten mit Aufzeichnung:
+2. Live-Daten mit Aufzeichnung (der PM5 wird automatisch gefunden):
    ```bash
    .venv/bin/python zulu_probe.py pm5 --record recordings/pm5-test1.jsonl
    ```
@@ -102,31 +114,26 @@ Geräte mit erkannten Services werden markiert: `⭐ PM5`, `⭐ FTMS`, `⭐ RSC`
 4. Prüfen: Stimmen Zeit, Distanz, Pace/500 m, SPM und Watt mit der PM5-Anzeige überein?
 5. Optional die komplette Service-Liste speichern:
    ```bash
-   .venv/bin/python zulu_probe.py inspect <PM5-ADRESSE> --json recordings/pm5-services.json
+   .venv/bin/python zulu_probe.py inspect --kind pm5 --json recordings/pm5-services.json
    ```
 
 ### 3.3 MyRun (auf `zulu-runner`)
 
 1. MyRun einschalten. Ist er mit Zwift oder der Technogym-App verbunden, diese Verbindung trennen.
-2. Scannen und die Adresse des MyRun notieren:
+2. **Alle Services auflisten und speichern.** Das ist das wichtigste Ergebnis für den MyRun,
+   einmalig für die Entwicklung:
    ```bash
-   .venv/bin/python zulu_probe.py scan --timeout 20
+   .venv/bin/python zulu_probe.py inspect --kind myrun --json recordings/myrun-services.json
    ```
-   Wenn kein Eintrag mit `⭐ FTMS` oder `⭐ RSC` auftaucht, mit `--all` erneut scannen und
-   nach dem Namen suchen.
-3. **Alle Services auflisten und speichern.** Das ist das wichtigste Ergebnis für MyRun:
+3. Live-Daten beim Gehen und Laufen, dabei Geschwindigkeit und Steigung (falls vorhanden) ändern:
    ```bash
-   .venv/bin/python zulu_probe.py inspect <MYRUN-ADRESSE> --json recordings/myrun-services.json
-   ```
-4. Live-Daten beim Gehen und Laufen, dabei Geschwindigkeit und Steigung (falls vorhanden) ändern:
-   ```bash
-   .venv/bin/python zulu_probe.py ftms <MYRUN-ADRESSE> --record recordings/myrun-test1.jsonl
+   .venv/bin/python zulu_probe.py ftms --record recordings/myrun-test1.jsonl
    ```
    - Am Anfang zeigt das Skript die unterstützten Funktionen, den Geschwindigkeitsbereich und
      ob ein **Control Point** zur Steuerung vorhanden ist. Es sendet **keine** Steuerbefehle.
    - Erscheint `_unerwartete_restbytes`, weichen die Daten vom Standard ab. Die Aufzeichnung
      enthält die Rohdaten für die Auswertung.
-5. **Bluetooth Classic prüfen** (für die inoffizielle Steuerung wie in qdomyos-zwift):
+4. **Bluetooth Classic prüfen** (für die inoffizielle Steuerung wie in qdomyos-zwift):
    ```bash
    bluetoothctl --timeout 20 scan on
    ```
@@ -151,6 +158,13 @@ Dann:
 - Gleiches am MyRun-Pi mit `ftms` und `hr`.
 - Hinweis: Viele Pulssensoren erlauben nur eine oder zwei Verbindungen gleichzeitig. Andere
   Empfänger (z. B. das Handy) dabei trennen.
+- **Bleibt die Adresse gleich?** Später koppelt man den Pulssensor einmal in der Web-App,
+  und die Bridge muss ihn wiedererkennen. Deshalb `find hr` zweimal ausführen, dazwischen die
+  Übertragung an der Uhr beenden und neu starten (bei der Apple Watch zusätzlich die Uhr einmal
+  neu starten). Notieren, ob sich Adresse und Name ändern:
+  ```bash
+  .venv/bin/python zulu_probe.py find hr
+  ```
 
 ### 3.5 Funk-Stabilität
 

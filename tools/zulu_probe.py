@@ -5,14 +5,15 @@ Läuft auf dem Raspberry Pi (Linux/BlueZ) und auf dem Mac (CoreBluetooth).
 Auf dem Mac sind Geräteadressen UUIDs statt MAC-Adressen.
 
 Befehle:
-  scan                 Bluetooth-LE-Geräte in der Nähe auflisten
-  inspect ADRESSE      alle GATT-Services und Characteristics eines Geräts auflisten
+  find [pm5|myrun|hr]  zeigen, welches Gerät automatisch gewählt würde (wie später die Bridge)
   pm5 [ADRESSE]        Live-Daten vom Concept2 PM5
   ftms [ADRESSE]       Live-Daten eines FTMS-Laufbands (z. B. Technogym MyRun)
   hr [ADRESSE]         Puls von einem BLE-Herzfrequenzsensor (Garmin, Apple-Watch-App, Gurt)
-  selftest             Parser mit Beispieldaten prüfen (ohne Bluetooth)
+  inspect --kind myrun alle GATT-Services eines Geräts auflisten (Diagnose)
+  scan                 alle Bluetooth-LE-Geräte in der Nähe auflisten (Diagnose)
+  selftest             Parser und Erkennungsregeln mit Beispieldaten prüfen (ohne Bluetooth)
 
-Ohne ADRESSE sucht das Skript selbst nach einem passenden Gerät.
+Ohne ADRESSE wird das Gerät automatisch erkannt. Eine Adresse braucht man nur zur Diagnose.
 Mit --record DATEI werden alle empfangenen Rohdaten als JSON-Lines gespeichert
 (Grundlage für den späteren MQTT-Simulator).
 
@@ -120,6 +121,48 @@ KNOWN_UUIDS: dict[str, str] = {
 
 def uuid_label(uuid: str) -> str:
     return KNOWN_UUIDS.get(uuid.lower(), "")
+
+
+# ─────────────────────── Automatische Geräteerkennung ───────────────────────
+# Dieselben Regeln nutzt später die Bridge. Phase 0 prüft, ob sie an den echten Geräten greifen.
+
+# FTMS-Service-Daten in der Werbung: Byte 0 = Flags, Byte 1–2 = Gerätetyp (Bitfeld).
+FTMS_MACHINE_TYPES = ["Laufband", "Crosstrainer", "Stepper", "Treppensteiger", "Rudergerät", "Indoor-Bike"]
+
+
+def parse_ftms_service_data(data: bytes) -> list[str]:
+    if len(data) < 3:
+        return []
+    types = u16(data, 1)
+    return [n for i, n in enumerate(FTMS_MACHINE_TYPES) if types >> i & 1]
+
+
+def classify(name: str, uuids: list[str], service_data: dict[str, bytes]) -> dict[str, str]:
+    """Ordnet ein Werbepaket Gerätearten zu. Ergebnis: {art: begründung}, Art ∈ pm5|myrun|hr."""
+    kinds: dict[str, str] = {}
+    uuids = [u.lower() for u in uuids]
+    sdata = {k.lower(): bytes(v) for k, v in service_data.items()}
+
+    if name.upper().startswith("PM5"):
+        kinds["pm5"] = "Name beginnt mit PM5"
+    elif C2_DISCOVERY in uuids or C2_ROWING_SERVICE in uuids:
+        kinds["pm5"] = "Concept2-Service"
+
+    ftms_types = parse_ftms_service_data(sdata[FTMS_SERVICE]) if FTMS_SERVICE in sdata else []
+    if "pm5" not in kinds:
+        if "Laufband" in ftms_types:
+            kinds["myrun"] = "FTMS-Gerätetyp Laufband"
+        elif FTMS_SERVICE in uuids and not ftms_types:
+            kinds["myrun"] = "FTMS ohne Typangabe (unsicher)"
+        elif RSC_SERVICE in uuids:
+            kinds["myrun"] = "RSC-Service (unsicher)"
+
+    if HRS_SERVICE in uuids:
+        kinds["hr"] = "Herzfrequenz-Service"
+    return kinds
+
+
+KIND_LABELS = {"pm5": "Concept2 PM5", "myrun": "Laufband (MyRun)", "hr": "Pulssensor"}
 
 
 # ───────────────────────────── Byte-Helfer ─────────────────────────────
@@ -377,69 +420,103 @@ def _bleak():
     return bleak
 
 
-async def cmd_scan(args: argparse.Namespace) -> None:
+async def scan_classified(timeout: float) -> list[dict[str, Any]]:
+    """Sucht Geräte und ordnet sie zu. Sortiert nach Signalstärke (stärkstes zuerst)."""
     bleak = _bleak()
-    print(f"🔎 Suche {args.timeout:.0f} s nach Bluetooth-LE-Geräten …")
-    found = await bleak.BleakScanner.discover(timeout=args.timeout, return_adv=True)
+    found = await bleak.BleakScanner.discover(timeout=timeout, return_adv=True)
     rows = []
     for address, (device, adv) in found.items():
         name = adv.local_name or device.name or ""
         uuids = [u.lower() for u in (adv.service_uuids or [])]
-        if not args.all and not name and not uuids:
-            continue
-        rows.append((adv.rssi, address, name, uuids))
-    rows.sort(key=lambda r: r[0], reverse=True)
+        sdata = {k.lower(): bytes(v) for k, v in (adv.service_data or {}).items()}
+        rows.append({
+            "device": device, "address": address, "name": name, "rssi": adv.rssi,
+            "uuids": uuids, "service_data": sdata, "kinds": classify(name, uuids, sdata),
+        })
+    rows.sort(key=lambda r: r["rssi"], reverse=True)
+    return rows
+
+
+def candidates(rows: list[dict[str, Any]], kind: str, name_filter: str = "") -> list[dict[str, Any]]:
+    """Treffer einer Art: sichere vor unsicheren, dann nach Signalstärke."""
+    nf = name_filter.lower()
+    hits = [r for r in rows if kind in r["kinds"] and (not nf or nf in r["name"].lower())]
+    hits.sort(key=lambda r: ("unsicher" in r["kinds"][kind], -r["rssi"]))
+    return hits
+
+
+def describe(r: dict[str, Any]) -> str:
+    return f"{r['rssi']:>4} dBm  {r['address']}  {r['name'] or '(ohne Namen)'}"
+
+
+async def cmd_scan(args: argparse.Namespace) -> None:
+    print(f"🔎 Suche {args.timeout:.0f} s nach Bluetooth-LE-Geräten …")
+    rows = await scan_classified(args.timeout)
+    if not args.all:
+        rows = [r for r in rows if r["name"] or r["uuids"]]
     if not rows:
         print("Keine Geräte gefunden. Gerät eingeschaltet und nicht mit einer anderen App verbunden?")
         return
-    for rssi, address, name, uuids in rows:
-        tags = []
-        if name.upper().startswith("PM5") or C2_DISCOVERY in uuids or C2_ROWING_SERVICE in uuids:
-            tags.append("⭐ PM5")
-        if FTMS_SERVICE in uuids:
-            tags.append("⭐ FTMS")
-        if HRS_SERVICE in uuids:
-            tags.append("⭐ Puls")
-        if RSC_SERVICE in uuids:
-            tags.append("⭐ RSC")
-        print(f"{rssi:>4} dBm  {address}  {name or '(ohne Namen)'}  {' '.join(tags)}")
-        for u in uuids:
+    for r in rows:
+        tags = " ".join(f"⭐ {KIND_LABELS[k]}" for k in r["kinds"])
+        print(f"{describe(r)}  {tags}")
+        for u in r["uuids"]:
             label = uuid_label(u)
             print(f"            · {u}{'  ' + label if label else ''}")
-    print("\nTipp: Mit 'inspect ADRESSE' alle Services eines Geräts auflisten.")
+        if FTMS_SERVICE in r["service_data"]:
+            types = parse_ftms_service_data(r["service_data"][FTMS_SERVICE]) or ["keine Angabe"]
+            print(f"            · FTMS-Gerätetyp: {', '.join(types)}")
+    print("\nTipp: 'find' zeigt, welches Gerät die Bridge automatisch wählen würde.")
 
 
-async def find_device(predicate: Callable[[str, list[str]], bool], what: str, timeout: float):
-    bleak = _bleak()
-    print(f"🔎 Suche {what} (bis zu {timeout:.0f} s) …")
+async def cmd_find(args: argparse.Namespace) -> None:
+    kinds = args.kinds or ["pm5", "myrun", "hr"]
+    unknown = [k for k in kinds if k not in KIND_LABELS]
+    if unknown:
+        sys.exit(f"Unbekannte Geräteart: {', '.join(unknown)} (erlaubt: pm5, myrun, hr)")
+    print(f"🔎 Automatische Erkennung, Suche {args.timeout:.0f} s …\n")
+    rows = await scan_classified(args.timeout)
+    for kind in kinds:
+        hits = candidates(rows, kind)
+        print(f"■ {KIND_LABELS[kind]}")
+        if not hits:
+            print("   ❌ nicht gefunden\n")
+            continue
+        best = hits[0]
+        print(f"   ✅ Auswahl: {describe(best)}  ({best['kinds'][kind]})")
+        for other in hits[1:]:
+            print(f"      weitere: {describe(other)}  ({other['kinds'][kind]})")
+        print()
+    print("So würde die Bridge automatisch wählen: sichere Treffer vor unsicheren, dann stärkstes Signal.")
 
-    def _filter(device, adv) -> bool:
-        name = adv.local_name or device.name or ""
-        uuids = [u.lower() for u in (adv.service_uuids or [])]
-        return predicate(name, uuids)
 
-    device = await bleak.BleakScanner.find_device_by_filter(_filter, timeout=timeout)
-    if device is None:
-        sys.exit(f"❌ Kein {what} gefunden. Eingeschaltet? Mit anderer App verbunden? Adresse direkt angeben.")
-    print(f"✅ Gefunden: {device.address}  {device.name or ''}")
-    return device
+async def auto_find(kind: str, timeout: float, name_filter: str = ""):
+    print(f"🔎 Suche {KIND_LABELS[kind]} ({timeout:.0f} s) …")
+    hits = candidates(await scan_classified(timeout), kind, name_filter)
+    if not hits:
+        sys.exit(f"❌ Kein {KIND_LABELS[kind]} gefunden. Eingeschaltet? Mit anderer App verbunden?")
+    best = hits[0]
+    print(f"✅ Automatisch gewählt: {describe(best)}  ({best['kinds'][kind]})")
+    if len(hits) > 1:
+        print(f"   ({len(hits) - 1} weitere Kandidaten – Details mit 'find')")
+    return best["device"]
 
 
-async def resolve(args: argparse.Namespace, predicate, what: str):
+async def resolve(args: argparse.Namespace, kind: str, name_filter: str = ""):
     if args.address:
         bleak = _bleak()
         device = await bleak.BleakScanner.find_device_by_address(args.address, timeout=args.timeout)
         if device is None:
             sys.exit(f"❌ Gerät {args.address} nicht gefunden.")
         return device
-    return await find_device(predicate, what, args.timeout)
+    return await auto_find(kind, args.timeout, name_filter)
 
 
 async def cmd_inspect(args: argparse.Namespace) -> None:
     bleak = _bleak()
-    device = await bleak.BleakScanner.find_device_by_address(args.address, timeout=args.timeout)
-    if device is None:
-        sys.exit(f"❌ Gerät {args.address} nicht gefunden.")
+    if not args.address and not args.kind:
+        sys.exit("Bitte eine Adresse oder --kind pm5|myrun|hr angeben.")
+    device = await resolve(args, args.kind or "")
     report: dict[str, Any] = {"address": device.address, "name": device.name, "services": []}
     async with bleak.BleakClient(device) as client:
         print(f"🔗 Verbunden mit {device.address} {device.name or ''}\n")
@@ -524,11 +601,7 @@ async def run_live(device, source: str, subs: list[Subscription], args: argparse
 
 
 async def cmd_pm5(args: argparse.Namespace) -> None:
-    device = await resolve(
-        args,
-        lambda name, uuids: name.upper().startswith("PM5") or C2_DISCOVERY in uuids,
-        "Concept2 PM5",
-    )
+    device = await resolve(args, "pm5")
 
     async def setup(client) -> None:
         # Statusdaten alle 500 ms (0=1 s, 1=500 ms, 2=250 ms, 3=100 ms).
@@ -551,13 +624,7 @@ async def cmd_pm5(args: argparse.Namespace) -> None:
 
 
 async def cmd_ftms(args: argparse.Namespace) -> None:
-    name_filter = (args.name or "").lower()
-    device = await resolve(
-        args,
-        lambda name, uuids: (FTMS_SERVICE in uuids or RSC_SERVICE in uuids)
-        and (not name_filter or name_filter in name.lower()),
-        "Laufband (FTMS/RSC)",
-    )
+    device = await resolve(args, "myrun", args.name or "")
 
     async def setup(client) -> None:
         for uuid, label, parser in [
@@ -586,7 +653,7 @@ async def cmd_ftms(args: argparse.Namespace) -> None:
 
 
 async def cmd_hr(args: argparse.Namespace) -> None:
-    device = await resolve(args, lambda name, uuids: HRS_SERVICE in uuids, "Pulssensor")
+    device = await resolve(args, "hr")
     await run_live(device, "hr", [(HR_MEASUREMENT, "Puls", parse_hr_measurement)], args)
 
 
@@ -636,7 +703,27 @@ def cmd_selftest(_args: argparse.Namespace) -> None:
     except ValueError:
         pass
 
-    print("✅ Selbsttest bestanden (Concept2, FTMS, Puls, RSC)")
+    # Automatische Erkennung
+    ftms_treadmill = {FTMS_SERVICE: bytes([0x01]) + p16(0b000001)}
+    ftms_rower = {FTMS_SERVICE: bytes([0x01]) + p16(0b010000)}
+    assert classify("PM5 431234567", [C2_DISCOVERY, FTMS_SERVICE], ftms_rower) == {"pm5": "Name beginnt mit PM5"}
+    assert classify("", [C2_DISCOVERY], {}) == {"pm5": "Concept2-Service"}
+    assert classify("MyRun", [FTMS_SERVICE], ftms_treadmill) == {"myrun": "FTMS-Gerätetyp Laufband"}
+    assert classify("Bike", [FTMS_SERVICE], {FTMS_SERVICE: bytes([0x01]) + p16(0b100000)}) == {}
+    assert "unsicher" in classify("Laufband", [FTMS_SERVICE.upper()], {})["myrun"]
+    assert classify("Garmin", [HRS_SERVICE], {}) == {"hr": "Herzfrequenz-Service"}
+    assert parse_ftms_service_data(ftms_rower[FTMS_SERVICE]) == ["Rudergerät"]
+
+    rows = [
+        {"name": "A", "rssi": -40, "kinds": {"myrun": "FTMS ohne Typangabe (unsicher)"}},
+        {"name": "B", "rssi": -80, "kinds": {"myrun": "FTMS-Gerätetyp Laufband"}},
+        {"name": "C", "rssi": -50, "kinds": {"myrun": "FTMS-Gerätetyp Laufband"}},
+        {"name": "D", "rssi": -30, "kinds": {"hr": "Herzfrequenz-Service"}},
+    ]
+    assert [r["name"] for r in candidates(rows, "myrun")] == ["C", "B", "A"]
+    assert [r["name"] for r in candidates(rows, "myrun", "b")] == ["B"]
+
+    print("✅ Selbsttest bestanden (Concept2, FTMS, Puls, RSC, automatische Erkennung)")
 
 
 # ─────────────────────────────── CLI ───────────────────────────────
@@ -650,8 +737,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=float, default=10.0)
     s.add_argument("--all", action="store_true", help="auch Geräte ohne Namen und Services zeigen")
 
+    s = sub.add_parser("find", help="zeigen, welches Gerät automatisch gewählt würde")
+    s.add_argument("kinds", nargs="*", help="pm5, myrun und/oder hr (Standard: alle)")
+    s.add_argument("--timeout", type=float, default=15.0)
+
     s = sub.add_parser("inspect", help="Services und Characteristics eines Geräts auflisten")
-    s.add_argument("address")
+    s.add_argument("address", nargs="?", help="Geräteadresse; alternativ --kind")
+    s.add_argument("--kind", choices=["pm5", "myrun", "hr"], help="Gerät automatisch suchen")
     s.add_argument("--timeout", type=float, default=15.0)
     s.add_argument("--json", help="Ergebnis zusätzlich als JSON speichern")
 
@@ -673,7 +765,7 @@ def main() -> None:
     if args.cmd == "selftest":
         cmd_selftest(args)
         return
-    handlers = {"scan": cmd_scan, "inspect": cmd_inspect, "pm5": cmd_pm5, "ftms": cmd_ftms, "hr": cmd_hr}
+    handlers = {"scan": cmd_scan, "find": cmd_find, "inspect": cmd_inspect, "pm5": cmd_pm5, "ftms": cmd_ftms, "hr": cmd_hr}
     try:
         asyncio.run(handlers[args.cmd](args))
     except KeyboardInterrupt:
