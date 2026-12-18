@@ -1,15 +1,16 @@
-import clsx from 'clsx'
 import { motion } from 'framer-motion'
-import { Bluetooth, ChevronRight, Flame, Play } from 'lucide-react'
+import { Bluetooth, ChevronRight, Flame } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { SessionRow } from '../components/SessionRow'
-import { StepBar } from '../components/StepBar'
-import { Card, Chip, KindBadge, SectionTitle, StatTile } from '../components/ui'
-import { DEFAULT_WORKOUT, WORKOUTS, workoutDuration } from '../data/workouts'
+import { Card, KindBadge, SectionTitle, StatTile } from '../components/ui'
+import { DEFAULT_WORKOUT } from '../data/workouts'
 import { useLive, type DeviceLive } from '../live/store'
 import type { DeviceKind, SessionSummary } from '../live/types'
-import { fmtKm, fmtMinutes, fmtTime, weekStart } from '../lib/format'
-import { INTENSITY_STYLE, THEME } from '../lib/theme'
+import { fmtKm, fmtTime, weekStart } from '../lib/format'
+import { THEME } from '../lib/theme'
+import { nextSession, usePlan } from '../store/plan'
+import { useProfile } from '../store/profile'
+import { NextSessionCard } from './Plan'
 import { useHistory } from '../store/history'
 
 function greeting(): string {
@@ -21,7 +22,7 @@ function greeting(): string {
 
 function weekStats(sessions: SessionSummary[]) {
   const from = weekStart(new Date()).getTime()
-  const week = sessions.filter((s) => new Date(s.startedAt).getTime() >= from)
+  const week = sessions.filter((s) => new Date(s.started_at).getTime() >= from)
   return {
     count: week.length,
     rowM: week.filter((s) => s.kind === 'pm5').reduce((a, s) => a + s.distance_m, 0),
@@ -32,7 +33,7 @@ function weekStats(sessions: SessionSummary[]) {
 
 /** Trainingstage in Folge (Ruhetage dazwischen beenden die Serie nicht, solange max. 2 Tage Pause). */
 function streak(sessions: SessionSummary[]): number {
-  const days = [...new Set(sessions.map((s) => new Date(s.startedAt).toDateString()))].map((d) => new Date(d).getTime())
+  const days = [...new Set(sessions.map((s) => new Date(s.started_at).toDateString()))].map((d) => new Date(d).getTime())
   days.sort((a, b) => b - a)
   let count = 0
   let ref = new Date(new Date().toDateString()).getTime()
@@ -44,13 +45,38 @@ function streak(sessions: SessionSummary[]): number {
   return count
 }
 
+function PlanTeaser() {
+  const { plan, loaded } = usePlan()
+  const profile = useProfile((s) => s.profile)
+  if (!loaded) return <div className="h-48 animate-pulse rounded-3xl border border-line bg-panel/60" />
+  const next = nextSession(plan)
+  if (plan && next) return <NextSessionCard ps={next} ahead={next.week > plan.current_week} />
+
+  const tested = profile?.level_row != null || profile?.level_run != null
+  const title = plan ? 'Diese Woche ist geschafft!' : tested ? 'Leg deinen Trainingsplan an' : 'Wie fit bist du?'
+  const text = plan
+    ? 'Alle Einheiten der Woche sind erledigt. Gönn dir Erholung – oder trainiere frei.'
+    : tested
+      ? 'Ziel wählen, Zieldatum und Trainingstage festlegen – der Plan passt sich jede Woche an.'
+      : 'Starte mit dem Einschätzungstest: 5 Minuten in normalem Tempo. Daraus entsteht dein Fitnesslevel und dein Plan.'
+  return (
+    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+      <div className="relative overflow-hidden rounded-3xl border border-row/30 bg-gradient-to-br from-row/20 via-run/10 to-transparent p-5 md:p-7">
+        <div className="text-xs font-semibold uppercase tracking-wider text-row">Trainingsplan</div>
+        <h2 className="mt-2 text-2xl font-bold text-white md:text-3xl">{title}</h2>
+        <p className="mt-1 max-w-xl text-slate-300">{text}</p>
+        <Link to="/plan" className="mt-6 inline-flex items-center gap-2 rounded-xl bg-row px-5 py-3 font-semibold text-ink hover:bg-cyan-300">
+          {plan ? 'Zum Plan' : tested ? 'Plan anlegen' : 'Zum Test'} <ChevronRight className="h-5 w-5" />
+        </Link>
+      </div>
+    </motion.div>
+  )
+}
+
 export default function Home() {
   const sessions = useHistory((s) => s.sessions)
   const devices = useLive((s) => s.devices)
-  const last = sessions[0]
-  const suggestion = WORKOUTS.find((w) => w.id === (last?.kind === 'pm5' ? 'run-int' : 'row-4x4'))!
   const week = weekStats(sessions)
-  const theme = THEME[suggestion.kind]
 
   return (
     <div className="space-y-7">
@@ -61,41 +87,7 @@ export default function Home() {
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-white md:text-4xl">{greeting()} 👋</h1>
       </header>
 
-      {/* Vorschlag für heute */}
-      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <div
-          className={clsx(
-            'relative overflow-hidden rounded-3xl border bg-gradient-to-br p-5 md:p-7',
-            theme.border,
-            theme.gradient,
-          )}
-        >
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className={clsx('text-xs font-semibold uppercase tracking-wider', theme.text)}>
-                Vorschlag für heute · {theme.label}
-              </div>
-              <h2 className="mt-2 text-2xl font-bold text-white md:text-3xl">{suggestion.title}</h2>
-              <p className="mt-1 text-slate-300">{suggestion.subtitle}</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Chip className="bg-white/10 text-slate-200">{fmtMinutes(workoutDuration(suggestion))}</Chip>
-                <Chip className={INTENSITY_STYLE[suggestion.intensity]}>{suggestion.intensity}</Chip>
-              </div>
-            </div>
-            <KindBadge kind={suggestion.kind} size="lg" />
-          </div>
-          <StepBar workout={suggestion} className="mt-6" />
-          <Link
-            to={`/live/${theme.path}?workout=${suggestion.id}`}
-            className={clsx(
-              'mt-6 inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold transition',
-              theme.button,
-            )}
-          >
-            <Play className="h-5 w-5 fill-current" /> Training starten
-          </Link>
-        </div>
-      </motion.div>
+      <PlanTeaser />
 
       {/* Geräte */}
       <section>
@@ -141,6 +133,11 @@ export default function Home() {
           {sessions.slice(0, 3).map((s) => (
             <SessionRow key={s.id} s={s} />
           ))}
+          {sessions.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-line p-6 text-center text-sm text-slate-500">
+              Noch keine Einheiten – deine erste erscheint hier.
+            </div>
+          )}
         </div>
       </section>
     </div>

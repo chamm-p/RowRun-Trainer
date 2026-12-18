@@ -16,17 +16,23 @@ Geprüft wird, ob alle drei Bluetooth-Wege funktionieren: PM5, MyRun und Puls (G
 | [docs/phase0-pi-setup.md](docs/phase0-pi-setup.md) | Pi einrichten und Testablauf Schritt für Schritt |
 | [docs/phase0-ergebnisse.md](docs/phase0-ergebnisse.md) | Vorlage für die Testergebnisse |
 
-## Web-Frontend (Entwicklung)
+## Web-App starten
 
-Läuft ohne Backend und ohne Bridges: PM5- und MyRun-Daten werden im Browser simuliert
+Stack `rowrun-trainer`: PostgreSQL, Backend (FastAPI) und Frontend (Vite).
+Live-Daten von PM5 und MyRun werden noch im Browser simuliert, bis die Bridges laufen
 (Zeitraffer über den Knopf „Simulation 1×“ oben rechts in der Live-Ansicht).
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d
+docker compose up -d --build
 ```
 
 - Am Mac: http://localhost:5173
 - Vom iPad/iPhone im Heimnetz: `http://<mac-name>.local:5173`
+
+Beim ersten Aufruf legst du das Admin-Konto an. Unter **Einstellungen** trägst du danach
+die öffentliche Adresse (die du über deinen Reverse-Proxy vergibst) und den Keycloak-Client ein.
+Die Seite zeigt die Werte für „Valid redirect URIs“ und „Web origins“ zum Kopieren an.
+Das lokale Admin-Konto bleibt als Notzugang erhalten.
 
 ## Geplante Struktur
 

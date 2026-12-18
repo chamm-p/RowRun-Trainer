@@ -12,7 +12,7 @@ export function SessionRow({ s }: { s: SessionSummary }) {
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium text-white">{s.title}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-400">
-          <span>{fmtDate(s.startedAt)}</span>
+          <span>{fmtDate(s.started_at)}</span>
           <span>{fmtTime(s.duration_s)}</span>
           {s.avg_hr != null && (
             <span className="inline-flex items-center gap-1">

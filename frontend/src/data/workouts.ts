@@ -1,4 +1,4 @@
-import type { DeviceKind } from '../live/types'
+import type { Category, DeviceKind } from '../live/types'
 
 export interface Step {
   label: string
@@ -6,6 +6,8 @@ export interface Step {
   pace_s_per_500m?: number // Rudern
   spm?: number // Rudern
   speed_kmh?: number // Laufen
+  incline_pct?: number // Laufen
+  free?: boolean // keine Vorgabe anzeigen (Einschätzungstest)
 }
 
 export type Intensity = 'locker' | 'mittel' | 'hart'
@@ -17,6 +19,115 @@ export interface Workout {
   subtitle: string
   intensity: Intensity
   steps: Step[]
+  damper?: number // empfohlene Klappenstellung am Concept2
+  category?: Category
+  assessment?: boolean
+  planSessionId?: string
+  part?: number
+  partsTotal?: number
+  nextKind?: DeviceKind // Kombi-Mix: Gerät für den nächsten Teil
+}
+
+/** Klappenstellung: Ausdauer 4, Intervalle 5 (Drag Factor ca. 115–135). */
+export function damperFor(w: Workout): number {
+  return w.damper ?? (w.intensity === 'hart' ? 5 : 4)
+}
+
+export const ASSESSMENTS: Record<DeviceKind, Workout> = {
+  pm5: {
+    id: 'assess-row',
+    kind: 'pm5',
+    title: 'Einschätzungstest Rudern',
+    subtitle: '1 min einrudern, dann 5 min in deinem normalen Tempo',
+    intensity: 'mittel',
+    assessment: true,
+    category: 'test',
+    damper: 4,
+    steps: [
+      { label: 'Einrudern', duration_s: 60, pace_s_per_500m: 150, spm: 20, free: true },
+      { label: 'Test · normales Tempo', duration_s: 300, pace_s_per_500m: 140, spm: 22, free: true },
+    ],
+  },
+  myrun: {
+    id: 'assess-run',
+    kind: 'myrun',
+    title: 'Einschätzungstest Laufen',
+    subtitle: '1 min einlaufen, dann 5 min in deinem normalen Tempo',
+    intensity: 'mittel',
+    assessment: true,
+    category: 'test',
+    steps: [
+      { label: 'Einlaufen', duration_s: 60, speed_kmh: 7, incline_pct: 1, free: true },
+      { label: 'Test · normales Tempo', duration_s: 300, speed_kmh: 9, incline_pct: 1, free: true },
+    ],
+  },
+}
+export const ASSESS_WARMUP_S = 60
+
+interface PlanSessionLike {
+  id: string
+  category: Category
+  parts: { kind: DeviceKind; title: string; subtitle: string; intensity: Intensity; steps: Step[]; damper?: number }[]
+}
+
+export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | undefined {
+  const p = ps.parts[part]
+  if (!p) return undefined
+  return {
+    id: `plan-${ps.category}`,
+    kind: p.kind,
+    title: p.title,
+    subtitle: p.subtitle,
+    intensity: p.intensity,
+    steps: p.steps,
+    damper: p.damper,
+    category: ps.category,
+    planSessionId: ps.id,
+    part,
+    partsTotal: ps.parts.length,
+    nextKind: ps.parts[part + 1]?.kind,
+  }
+}
+
+// ───────────────────────────── Stufe im Training ─────────────────────────────
+
+/** Änderung der Stufe während der Einheit: ab Zeitpunkt t gilt pct (kumuliert, z. B. −10 = 10 % leichter). */
+export interface Adjust {
+  t: number
+  pct: number
+}
+
+export function pctAt(adj: Adjust[], t: number): number {
+  let pct = 0
+  for (const a of adj) if (a.t <= t) pct = a.pct
+  return pct
+}
+
+/** Zielwerte eines Abschnitts mit Stufe: Rudern skaliert die Watt (Pace mit ^1/3), Laufen das Tempo. */
+export function scaleStep(kind: DeviceKind, s: Step, pct: number): Step {
+  if (!pct) return s
+  const f = 1 + pct / 100
+  return kind === 'pm5'
+    ? { ...s, pace_s_per_500m: s.pace_s_per_500m && s.pace_s_per_500m / Math.cbrt(f) }
+    : { ...s, speed_kmh: s.speed_kmh && Math.round(s.speed_kmh * f * 10) / 10 }
+}
+
+/** Strecke des Geistes mit Stufenänderungen (abschnittsweise integriert). */
+export function plannedDistanceAdj(w: Workout, t: number, adj: Adjust[]): number {
+  if (!adj.length) return plannedDistance(w, t)
+  const cuts = adj.map((a) => a.t).filter((x) => x > 0 && x < t)
+  let start = 0
+  let d = 0
+  for (const s of w.steps) {
+    const end = Math.min(start + s.duration_s, t)
+    const points = [start, ...cuts.filter((c) => c > start && c < end), end]
+    for (let i = 0; i < points.length - 1; i++) {
+      d += (points[i + 1] - points[i]) * stepSpeedMps(w.kind, scaleStep(w.kind, s, pctAt(adj, points[i])))
+    }
+    start += s.duration_s
+    if (t <= start) break
+  }
+  return d
 }
 
 const min = (m: number) => m * 60
@@ -128,7 +239,7 @@ export const WORKOUTS: Workout[] = [
 export const DEFAULT_WORKOUT: Record<DeviceKind, string> = { pm5: 'row-free', myrun: 'run-free' }
 
 export function workoutById(id: string | null | undefined): Workout | undefined {
-  return WORKOUTS.find((w) => w.id === id)
+  return WORKOUTS.find((w) => w.id === id) ?? Object.values(ASSESSMENTS).find((w) => w.id === id)
 }
 
 export function workoutDuration(w: Workout): number {

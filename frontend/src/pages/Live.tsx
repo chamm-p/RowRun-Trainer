@@ -1,26 +1,52 @@
 import clsx from 'clsx'
-import { motion } from 'framer-motion'
-import { FastForward, Flame, Heart, Pause, Play, RotateCcw, Square, Trophy, X } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  FastForward,
+  Flame,
+  Gauge,
+  Heart,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Settings2,
+  Square,
+  Trophy,
+  X,
+} from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api } from '../auth/api'
 import { GhostRace } from '../components/GhostRace'
 import { LineChart } from '../components/LineChart'
 import { StepBar } from '../components/StepBar'
 import { Card, KindBadge, StatTile } from '../components/ui'
 import {
+  ASSESSMENTS,
+  ASSESS_WARMUP_S,
   DEFAULT_WORKOUT,
-  plannedDistance,
+  damperFor,
+  pctAt,
+  plannedDistanceAdj,
+  scaleStep,
   stepAt,
   workoutById,
   workoutDuration,
+  workoutFromPart,
   type Step,
   type Workout,
 } from '../data/workouts'
-import { useLive, type DeviceLive } from '../live/store'
+import { ADJUST_RANGE, ADJUST_STEP, useLive, type DeviceLive } from '../live/store'
 import type { DeviceKind } from '../live/types'
 import { fmtKm, fmtMeters, fmtMinutes, fmtPace500, fmtPaceKm, fmtSpeed, fmtTime } from '../lib/format'
 import { THEME, kindFromPath } from '../lib/theme'
 import { hrZone } from '../lib/zones'
+import { useHistory } from '../store/history'
+import type { PlanSession } from '../store/plan'
+import { fmtLevel, useProfile } from '../store/profile'
 
 export default function Live() {
   const { kind: path } = useParams()
@@ -30,22 +56,60 @@ export default function Live() {
 }
 
 function targetLabel(kind: DeviceKind, s: Step): string {
-  return kind === 'pm5' ? `${fmtPace500(s.pace_s_per_500m)} /500 m · ${s.spm} SPM` : `${fmtSpeed(s.speed_kmh)} km/h`
+  if (s.free) return 'dein normales Tempo'
+  if (kind === 'pm5') return `${fmtPace500(s.pace_s_per_500m)} /500 m · ${s.spm} SPM`
+  return `${fmtSpeed(s.speed_kmh)} km/h${s.incline_pct != null ? ` · ${fmtSpeed(s.incline_pct)} %` : ''}`
+}
+
+/** Welche Einheit soll gestartet werden? Plan-Einheit (ps + part), Test (assess) oder feste Einheit (workout). */
+function useRequestedWorkout(kind: DeviceKind): { workout?: Workout; loading: boolean; error?: string } {
+  const [params] = useSearchParams()
+  const psId = params.get('ps')
+  const part = Number(params.get('part') ?? 0)
+  const key = `${psId}:${part}`
+  const [state, setState] = useState<{ key?: string; workout?: Workout; error?: string }>({})
+
+  useEffect(() => {
+    if (!psId) return
+    let alive = true
+    api<PlanSession>(`/api/plan-sessions/${psId}`)
+      .then((ps) => alive && setState({ key, workout: workoutFromPart(ps, part) }))
+      .catch((e: Error) => alive && setState({ key, error: e.message }))
+    return () => {
+      alive = false
+    }
+  }, [psId, part, key])
+
+  if (psId) {
+    if (state.key !== key) return { loading: true }
+    if (state.workout && state.workout.kind !== kind) return { loading: false, error: 'Dieser Teil gehört zum anderen Gerät.' }
+    return { workout: state.workout, error: state.error, loading: false }
+  }
+  if (params.get('assess')) return { workout: ASSESSMENTS[kind], loading: false }
+  const w = workoutById(params.get('workout'))
+  return { workout: w?.kind === kind ? w : undefined, loading: false }
 }
 
 function LiveFor({ kind }: { kind: DeviceKind }) {
   const dev = useLive((s) => s.devices[kind])
-  const [params] = useSearchParams()
-  const requested = workoutById(params.get('workout'))
+  const requested = useRequestedWorkout(kind)
   const workout =
-    (dev.phase === 'idle' ? (requested?.kind === kind ? requested : undefined) : workoutById(dev.workoutId)) ??
-    workoutById(DEFAULT_WORKOUT[kind])!
+    (dev.phase === 'idle' ? requested.workout : dev.workout) ?? workoutById(DEFAULT_WORKOUT[kind])!
 
   return (
     <div className="min-h-dvh px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] md:px-8">
       <div className="mx-auto max-w-7xl">
         <TopBar kind={kind} workout={workout} dev={dev} />
-        {dev.phase === 'idle' && <PreStart kind={kind} workout={workout} dev={dev} />}
+        {dev.phase === 'idle' &&
+          (requested.loading ? (
+            <div className="flex justify-center py-24">
+              <Loader2 className="h-7 w-7 animate-spin text-slate-500" />
+            </div>
+          ) : requested.error ? (
+            <div className="mx-auto mt-16 max-w-md text-center text-slate-300">{requested.error}</div>
+          ) : (
+            <PreStart kind={kind} workout={workout} dev={dev} />
+          ))}
         {(dev.phase === 'running' || dev.phase === 'paused') && <Running kind={kind} workout={workout} dev={dev} />}
         {dev.phase === 'finished' && <Finished kind={kind} workout={workout} dev={dev} />}
       </div>
@@ -64,14 +128,17 @@ function TopBar({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; de
   return (
     <div className="flex items-center gap-3">
       <Link
-        to="/"
+        to={workout.planSessionId ? '/plan' : '/'}
         aria-label="Schließen"
         className="flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-panel/80 text-slate-300 hover:text-white"
       >
         <X className="h-5 w-5" />
       </Link>
       <div className="min-w-0 flex-1">
-        <div className={clsx('text-xs font-semibold uppercase tracking-wider', theme.text)}>{theme.label}</div>
+        <div className={clsx('text-xs font-semibold uppercase tracking-wider', theme.text)}>
+          {theme.label}
+          {workout.partsTotal && workout.partsTotal > 1 ? ` · Teil ${(workout.part ?? 0) + 1}/${workout.partsTotal}` : ''}
+        </div>
         <div className="truncate font-semibold text-white">{workout.title}</div>
       </div>
       {dev.phase === 'paused' && (
@@ -93,56 +160,112 @@ function TopBar({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; de
 
 // ───────────────────────────── Vor dem Start ─────────────────────────────
 
+function DamperHint({ workout }: { workout: Workout }) {
+  const d = damperFor(workout)
+  return (
+    <div className="mt-4 flex items-center gap-4 rounded-2xl border border-row/30 bg-row/5 p-4">
+      <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl bg-row/15 text-row">
+        <span className="text-2xl font-bold leading-none">{d}</span>
+        <span className="text-[10px] font-semibold uppercase">Klappe</span>
+      </div>
+      <div className="text-sm">
+        <div className="font-semibold text-white">Stell die Klappe am Lüfterrad auf Stufe {d}</div>
+        <div className="text-slate-400">
+          {d >= 5 ? 'Für Intervalle etwas mehr Widerstand' : 'Für gleichmäßige Ausdauer'} – entspricht etwa einem Drag Factor
+          von {d >= 5 ? '125–135' : '110–125'}. Mehr Widerstand macht nicht schneller, sondern müder.
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AssessmentIntro({ kind }: { kind: DeviceKind }) {
+  const profile = useProfile((s) => s.profile)
+  return (
+    <div className="mt-4 space-y-3">
+      <div className="rounded-2xl border border-line bg-panel/80 p-4 text-sm leading-relaxed text-slate-300">
+        <div className="mb-1 font-semibold text-white">So funktioniert der Test</div>
+        Erst 1 Minute locker {kind === 'pm5' ? 'einrudern' : 'einlaufen'}, dann 5 Minuten in deinem{' '}
+        <b>normalen Tempo</b>: so, dass du dich noch in kurzen Sätzen unterhalten könntest. Nicht schneller werden,
+        nicht auf Zeit gehen. {kind === 'myrun' && 'Stell Tempo und Steigung selbst ein und lass sie dann möglichst gleich. '}
+        Aus Leistung und Puls berechnet die App dein Fitnesslevel.
+      </div>
+      {!profile?.complete && (
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-amber-200">
+          Trag vorher Geburtsjahr und Ruhepuls unter{' '}
+          <Link to="/settings" className="underline">
+            Einstellungen
+          </Link>{' '}
+          ein – sonst rechnet die App mit Schätzwerten.
+        </div>
+      )}
+      <div className="rounded-xl border border-line bg-panel-2/60 p-3 text-sm text-slate-400">
+        Ohne Pulssensor lässt sich der Test nicht auswerten.
+      </div>
+    </div>
+  )
+}
+
 function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
   const start = useLive((s) => s.start)
   const theme = THEME[kind]
+  const multi = (workout.partsTotal ?? 1) > 1
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="mx-auto mt-8 max-w-2xl md:mt-14"
-    >
+    <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} className="mx-auto mt-8 max-w-2xl md:mt-14">
       <div className="flex flex-col items-center text-center">
         <KindBadge kind={kind} size="lg" />
         <h1 className="mt-4 text-3xl font-bold tracking-tight text-white md:text-5xl">{workout.title}</h1>
         <p className="mt-2 text-slate-400">
           {workout.subtitle} · {fmtMinutes(workoutDuration(workout))}
         </p>
+        {multi && workout.nextKind && (
+          <p className="mt-2 text-sm text-slate-300">
+            Danach wechselst du zum {THEME[workout.nextKind].label === 'Laufen' ? 'Laufband' : 'Rudergerät'}.
+          </p>
+        )}
       </div>
 
-      <Card className="mt-8">
-        <StepBar workout={workout} />
-        <div className="mt-4 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
-          {workout.steps.map((s, i) => (
-            <div key={i} className="flex justify-between gap-3 border-b border-line/60 py-1.5">
-              <span className="text-slate-300">{s.label}</span>
-              <span className="tabular-nums text-slate-400">
-                {fmtTime(s.duration_s)} · {targetLabel(kind, s)}
-              </span>
-            </div>
-          ))}
-        </div>
-      </Card>
+      {workout.assessment ? (
+        <AssessmentIntro kind={kind} />
+      ) : (
+        <Card className="mt-8">
+          <StepBar workout={workout} />
+          <div className="mt-4 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+            {workout.steps.map((s, i) => (
+              <div key={i} className="flex justify-between gap-3 border-b border-line/60 py-1.5">
+                <span className="text-slate-300">{s.label}</span>
+                <span className="tabular-nums text-slate-400">
+                  {fmtTime(s.duration_s)} · {targetLabel(kind, s)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {kind === 'pm5' && <DamperHint workout={workout} />}
 
       <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/90">
         Bridge <b>{dev.status.bridge}</b> ist noch nicht verbunden – das Training wird simuliert.
       </div>
 
       <button
-        onClick={() => start(kind, workout.id)}
+        onClick={() => start(kind, workout)}
         className={clsx(
           'mt-6 flex w-full items-center justify-center gap-3 rounded-2xl py-5 text-xl font-bold shadow-lg transition active:scale-[0.99]',
           theme.button,
         )}
         style={{ boxShadow: `0 10px 40px -10px ${theme.hex}` }}
       >
-        <Play className="h-6 w-6 fill-current" /> Los geht’s
+        <Play className="h-6 w-6 fill-current" /> {workout.assessment ? 'Test starten' : 'Los geht’s'}
       </button>
-      <div className="mt-4 text-center">
-        <Link to="/train" className="text-sm text-slate-400 hover:text-white">
-          Andere Einheit wählen
-        </Link>
-      </div>
+      {!workout.planSessionId && !workout.assessment && (
+        <div className="mt-4 text-center">
+          <Link to="/train" className="text-sm text-slate-400 hover:text-white">
+            Andere Einheit wählen
+          </Link>
+        </div>
+      )}
     </motion.div>
   )
 }
@@ -204,10 +327,45 @@ function useWakeLock(active: boolean) {
   }, [active])
 }
 
+/** Stufe der laufenden Einheit: leichter/härter in 5-%-Schritten, fließt danach in den Plan ein. */
+function LevelControl({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
+  const adjustLevel = useLive((s) => s.adjustLevel)
+  const pct = dev.adjust.length ? dev.adjust[dev.adjust.length - 1].pct : 0
+  const theme = THEME[kind]
+  return (
+    <Card className="flex items-center gap-3">
+      <Gauge className={clsx('h-5 w-5 shrink-0', theme.text)} />
+      <div className="min-w-0 flex-1">
+        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Stufe</div>
+        <div className="font-semibold text-white">
+          {pct === 0 ? 'wie geplant' : pct < 0 ? `${Math.abs(pct)} % leichter` : `${pct} % härter`}
+        </div>
+      </div>
+      <button
+        onClick={() => adjustLevel(kind, -ADJUST_STEP)}
+        disabled={pct <= ADJUST_RANGE[0]}
+        className="flex h-12 items-center gap-1 rounded-xl border border-line bg-panel-2 px-4 font-semibold text-white disabled:opacity-30"
+        aria-label="Leichter"
+      >
+        <ChevronDown className="h-5 w-5" /> Leichter
+      </button>
+      <button
+        onClick={() => adjustLevel(kind, ADJUST_STEP)}
+        disabled={pct >= ADJUST_RANGE[1]}
+        className="flex h-12 items-center gap-1 rounded-xl border border-line bg-panel-2 px-4 font-semibold text-white disabled:opacity-30"
+        aria-label="Härter"
+      >
+        <ChevronUp className="h-5 w-5" /> Härter
+      </button>
+    </Card>
+  )
+}
+
 function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
   const pause = useLive((s) => s.pause)
   const resume = useLive((s) => s.resume)
   const stop = useLive((s) => s.stop)
+  const maxHr = useProfile((s) => s.profile?.max_hr_effective)
   const [confirmStop, setConfirmStop] = useState(false)
   useWakeLock(dev.phase === 'running')
 
@@ -222,10 +380,14 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
   const t = cur?.t ?? 0
   const total = workoutDuration(workout)
   const pos = stepAt(workout, t)
-  const gap = cur ? cur.distance_m - plannedDistance(workout, t) : 0
-  const zone = hrZone(cur?.hr)
+  const pct = pctAt(dev.adjust, t)
+  const step = scaleStep(kind, pos.step, pct)
+  const next = pos.next && scaleStep(kind, pos.next, pct)
+  const gap = cur ? cur.distance_m - plannedDistanceAdj(workout, t, dev.adjust) : 0
+  const zone = hrZone(cur?.hr, maxHr)
   const recent = dev.samples.slice(-240)
-  const soon = pos.next && pos.remaining <= 5
+  const soon = next && pos.remaining <= 5
+  const test = workout.assessment
 
   const hrMetric = (
     <Metric
@@ -237,6 +399,9 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
       icon={<Heart className="h-4 w-4 animate-pulse text-rose-400" />}
     />
   )
+  const kcal = (
+    <Metric label="Kalorien" value={Math.round(cur?.calories ?? 0)} unit="kcal" icon={<Flame className="h-4 w-4 text-orange-400" />} />
+  )
 
   const metrics =
     kind === 'pm5' ? (
@@ -246,25 +411,20 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
           label="Pace /500 m"
           value={fmtPace500(cur?.pace_s_per_500m)}
           tone={
-            cur?.pace_s_per_500m == null
+            step.free || cur?.pace_s_per_500m == null
               ? undefined
-              : cur.pace_s_per_500m <= (pos.step.pace_s_per_500m ?? 999) + 1
+              : cur.pace_s_per_500m <= (step.pace_s_per_500m ?? 999) + 1
                 ? 'good'
                 : 'bad'
           }
-          sub={`Ziel ${fmtPace500(pos.step.pace_s_per_500m)}`}
+          sub={step.free ? 'Gleichmäßig bleiben' : `Ziel ${fmtPace500(step.pace_s_per_500m)}`}
         />
         <Metric label="Watt" value={cur?.watts ?? '–'} unit="W" />
-        <Metric label="Schlagzahl" value={cur?.spm ?? '–'} unit="SPM" sub={`Ziel ${pos.step.spm ?? '–'}`} />
+        <Metric label="Schlagzahl" value={cur?.spm ?? '–'} unit="SPM" sub={step.free ? undefined : `Ziel ${step.spm ?? '–'}`} />
         <Metric label="Distanz" value={fmtMeters(cur?.distance_m ?? 0)} />
         <Metric label="Zeit" value={fmtTime(t)} sub={`noch ${fmtTime(total - t)}`} />
         {hrMetric}
-        <Metric
-          label="Kalorien"
-          value={Math.round(cur?.calories ?? 0)}
-          unit="kcal"
-          icon={<Flame className="h-4 w-4 text-orange-400" />}
-        />
+        {kcal}
       </>
     ) : (
       <>
@@ -274,23 +434,37 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
           value={fmtSpeed(cur?.speed_kmh)}
           unit="km/h"
           tone={
-            cur?.speed_kmh == null ? undefined : cur.speed_kmh >= (pos.step.speed_kmh ?? 0) - 0.05 ? 'good' : 'bad'
+            step.free || cur?.speed_kmh == null ? undefined : cur.speed_kmh >= (step.speed_kmh ?? 0) - 0.05 ? 'good' : 'bad'
           }
-          sub={`Ziel ${fmtSpeed(pos.step.speed_kmh)} km/h`}
+          sub={step.free ? 'Gleichmäßig bleiben' : `Ziel ${fmtSpeed(step.speed_kmh)} km/h`}
+        />
+        <Metric
+          label="Steigung"
+          value={fmtSpeed(cur?.incline_pct ?? 0)}
+          unit="%"
+          sub={step.free || step.incline_pct == null ? undefined : `Ziel ${fmtSpeed(step.incline_pct)} %`}
         />
         <Metric label="Pace" value={fmtPaceKm(cur?.pace_s_per_km)} unit="/km" />
-        <Metric label="Ø Tempo" value={fmtSpeed(t > 0 ? ((cur?.distance_m ?? 0) / t) * 3.6 : undefined)} unit="km/h" />
         <Metric label="Distanz" value={fmtKm(cur?.distance_m ?? 0)} />
         <Metric label="Zeit" value={fmtTime(t)} sub={`noch ${fmtTime(total - t)}`} />
         {hrMetric}
-        <Metric
-          label="Kalorien"
-          value={Math.round(cur?.calories ?? 0)}
-          unit="kcal"
-          icon={<Flame className="h-4 w-4 text-orange-400" />}
-        />
+        {kcal}
       </>
     )
+
+  const race = test ? (
+    <Card>
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Einschätzungstest</div>
+      <div className="mt-1 text-lg font-semibold text-white">
+        {t < ASSESS_WARMUP_S ? 'Einrollen – gleich geht’s los' : 'Normales Tempo halten'}
+      </div>
+      <p className="mt-1 text-sm text-slate-400">
+        Kein Rennen: Es zählt, dass du gleichmäßig in deinem Wohlfühltempo bleibst. Der Puls macht den Rest.
+      </p>
+    </Card>
+  ) : (
+    <GhostRace kind={kind} gap={gap} />
+  )
 
   return (
     <div className="mt-5 pb-24 md:pb-0">
@@ -299,9 +473,7 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">{metrics}</div>
 
           {/* iPhone/iPad hochkant: Rennen direkt unter den Werten */}
-          <div className="lg:hidden">
-            <GhostRace kind={kind} gap={gap} />
-          </div>
+          <div className="lg:hidden">{race}</div>
 
           <Card className={clsx(soon && 'border-white/40')}>
             <div className="flex items-start justify-between gap-4">
@@ -309,8 +481,8 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                   Abschnitt {pos.index + 1}/{workout.steps.length}
                 </div>
-                <div className="mt-1 text-xl font-semibold text-white md:text-2xl">{pos.step.label}</div>
-                <div className="text-sm text-slate-400">Ziel: {targetLabel(kind, pos.step)}</div>
+                <div className="mt-1 text-xl font-semibold text-white md:text-2xl">{step.label}</div>
+                <div className="text-sm text-slate-400">Ziel: {targetLabel(kind, step)}</div>
               </div>
               <div className="text-right">
                 <div className="text-4xl font-semibold tabular-nums text-white md:text-5xl">{fmtTime(pos.remaining)}</div>
@@ -323,20 +495,20 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
                 style={{ width: `${(pos.elapsed / pos.step.duration_s) * 100}%` }}
               />
             </div>
-            {pos.next && (
+            {next && (
               <div className={clsx('mt-3 text-sm', soon ? 'animate-pulse font-semibold text-white' : 'text-slate-400')}>
                 {soon ? 'Gleich: ' : 'Danach: '}
-                {pos.next.label} · {targetLabel(kind, pos.next)}
+                {next.label} · {targetLabel(kind, next)}
               </div>
             )}
             <StepBar workout={workout} progress={t / total} className="mt-4 h-8" />
           </Card>
+
+          {!test && <LevelControl kind={kind} dev={dev} />}
         </div>
 
         <div className="space-y-4 lg:col-span-2">
-          <div className="hidden lg:block">
-            <GhostRace kind={kind} gap={gap} />
-          </div>
+          <div className="hidden lg:block">{race}</div>
 
           <Card>
             <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
@@ -358,13 +530,13 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
                       values: recent.map((s) => s.pace_s_per_500m),
                       color: theme.hex,
                       invert: true,
-                      target: pos.step.pace_s_per_500m,
+                      target: step.free ? undefined : step.pace_s_per_500m,
                       fill: true,
                     }
                   : {
                       values: recent.map((s) => s.speed_kmh),
                       color: theme.hex,
-                      target: pos.step.speed_kmh,
+                      target: step.free ? undefined : step.speed_kmh,
                       fill: true,
                     },
                 { values: recent.map((s) => s.hr), color: '#fb7185' },
@@ -478,16 +650,129 @@ function Confetti() {
   )
 }
 
+function SaveStatus({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
+  const retry = useLive((s) => s.retrySave)
+  if (dev.save.state === 'saving')
+    return (
+      <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
+        <Loader2 className="h-4 w-4 animate-spin" /> Wird gespeichert …
+      </div>
+    )
+  if (dev.save.state === 'error')
+    return (
+      <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">
+        Speichern fehlgeschlagen: {dev.save.error}
+        <button onClick={() => retry(kind)} className="rounded-lg bg-white/10 px-3 py-1.5 font-semibold text-white">
+          Nochmal versuchen
+        </button>
+      </div>
+    )
+  return null
+}
+
+const FEEDBACK: { value: -1 | 0 | 1; label: string; emoji: string }[] = [
+  { value: -1, label: 'Zu leicht', emoji: '😌' },
+  { value: 0, label: 'Passend', emoji: '💪' },
+  { value: 1, label: 'Zu schwer', emoji: '🥵' },
+]
+
+function FeedbackCard({ sessionId, planned }: { sessionId: string; planned: boolean }) {
+  const replace = useHistory((s) => s.replace)
+  const [chosen, setChosen] = useState<number | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const send = async (value: -1 | 0 | 1) => {
+    setBusy(true)
+    try {
+      const res = await api<{ session: Parameters<typeof replace>[0]; plan_note: string | null }>(
+        `/api/sessions/${sessionId}/feedback`,
+        { method: 'PATCH', body: { feedback: value } },
+      )
+      replace(res.session)
+      setChosen(value)
+      setNote(res.plan_note)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <div className="text-center text-sm font-semibold text-white">Wie war die Einheit?</div>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {FEEDBACK.map((f) => (
+          <button
+            key={f.value}
+            disabled={busy || chosen != null}
+            onClick={() => send(f.value)}
+            className={clsx(
+              'flex flex-col items-center gap-1 rounded-xl border py-3 text-sm font-medium transition',
+              chosen === f.value ? 'border-white/60 bg-white/10 text-white' : 'border-line bg-panel-2 text-slate-300',
+              chosen != null && chosen !== f.value && 'opacity-40',
+            )}
+          >
+            <span className="text-2xl">{f.emoji}</span>
+            {f.label}
+          </button>
+        ))}
+      </div>
+      {chosen != null && (
+        <p className="mt-3 text-center text-xs text-slate-400">
+          {note ?? (planned ? 'Danke! Der Plan bleibt so.' : 'Danke für die Rückmeldung.')}
+        </p>
+      )}
+    </Card>
+  )
+}
+
+function AssessmentResult({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
+  const a = dev.save.result?.assessment
+  if (!dev.assessmentValid) {
+    return (
+      <Card className="text-center">
+        <div className="font-semibold text-white">Test nicht ausgewertet</div>
+        <p className="mt-1 text-sm text-slate-400">
+          Für eine Bewertung braucht es mindestens 4 der 5 Testminuten und einen Pulswert. Die Einheit ist trotzdem
+          gespeichert.
+        </p>
+      </Card>
+    )
+  }
+  if (!a) return null
+  const diff = a.previous_level != null ? a.level - a.previous_level : null
+  return (
+    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+      <Card className={clsx('text-center', THEME[kind].border)}>
+        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Fitnesslevel {THEME[kind].label}</div>
+        <div className={clsx('mt-2 text-7xl font-bold tabular-nums', THEME[kind].text)}>{fmtLevel(a.level)}</div>
+        <div className="text-sm text-slate-400">von 10</div>
+        {diff != null && (
+          <div className={clsx('mt-2 text-sm font-semibold', diff >= 0 ? 'text-good' : 'text-bad')}>
+            {diff === 0 ? 'unverändert' : `${diff > 0 ? '+' : '−'}${fmtLevel(Math.abs(diff))} seit dem letzten Test`}
+          </div>
+        )}
+        <p className="mx-auto mt-3 max-w-md text-sm text-slate-400">
+          Ø Puls {a.avg_hr} ({a.hrr_pct} % deiner Pulsreserve) bei{' '}
+          {kind === 'pm5' ? `${Math.round(a.work)} Watt` : `${fmtSpeed(a.work)} km/h (flach gerechnet)`}.
+        </p>
+      </Card>
+    </motion.div>
+  )
+}
+
 function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
   const start = useLive((s) => s.start)
   const reset = useLive((s) => s.reset)
   const navigate = useNavigate()
   const s = dev.summary
   const theme = THEME[kind]
+  const result = dev.save.result
+  const nextPart = result?.next_part
 
   const done = () => {
     reset(kind)
-    navigate('/')
+    navigate(workout.planSessionId || workout.assessment ? '/plan' : '/')
   }
 
   if (!s) {
@@ -496,14 +781,14 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         <h1 className="text-2xl font-bold text-white">Training beendet</h1>
         <p className="mt-2 text-slate-400">Die Einheit war zu kurz und wurde nicht gespeichert.</p>
         <button onClick={done} className="mt-6 rounded-xl border border-line bg-panel-2 px-5 py-3 font-semibold text-white">
-          Zur Startseite
+          Zurück
         </button>
       </div>
     )
   }
 
   const gap = s.ghost_gap_m ?? 0
-  const won = gap >= 0
+  const won = !workout.assessment && gap >= 0
 
   return (
     <div className="relative mx-auto mt-8 max-w-3xl md:mt-12">
@@ -514,20 +799,60 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         transition={{ type: 'spring', stiffness: 120, damping: 14 }}
         className="flex flex-col items-center text-center"
       >
-        <div
-          className={clsx('flex h-20 w-20 items-center justify-center rounded-3xl', won ? 'bg-amber-400/15' : theme.soft)}
-        >
+        <div className={clsx('flex h-20 w-20 items-center justify-center rounded-3xl', won ? 'bg-amber-400/15' : theme.soft)}>
           <Trophy className={clsx('h-10 w-10', won ? 'text-amber-300' : theme.text)} />
         </div>
         <h1 className="mt-5 text-4xl font-bold tracking-tight text-white md:text-5xl">
-          {won ? 'Plan geschlagen!' : 'Geschafft!'}
+          {workout.assessment ? 'Test geschafft!' : won ? 'Plan geschlagen!' : 'Geschafft!'}
         </h1>
-        <p className="mt-2 text-lg text-slate-300">
-          {won ? `Du warst am Ende ${gap} m vor dem Plan.` : `Der Plan war ${Math.abs(gap)} m vorne – nächstes Mal!`}
-        </p>
+        {!workout.assessment && (
+          <p className="mt-2 text-lg text-slate-300">
+            {won ? `Du warst am Ende ${gap} m vor dem Plan.` : `Der Plan war ${Math.abs(gap)} m vorne – nächstes Mal!`}
+          </p>
+        )}
       </motion.div>
 
-      <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mt-6 space-y-3">
+        <SaveStatus kind={kind} dev={dev} />
+        {workout.assessment && <AssessmentResult kind={kind} dev={dev} />}
+
+        <AnimatePresence>
+          {nextPart && (
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}>
+              <div className={clsx('rounded-3xl border bg-gradient-to-br p-5', THEME[nextPart.kind].border, THEME[nextPart.kind].gradient)}>
+                <div className={clsx('text-xs font-semibold uppercase tracking-wider', THEME[nextPart.kind].text)}>
+                  Teil {nextPart.part + 1} · Gerätewechsel
+                </div>
+                <div className="mt-1 text-2xl font-bold text-white">
+                  Jetzt zum {nextPart.kind === 'myrun' ? 'Laufband' : 'Rudergerät'}!
+                </div>
+                <p className="mt-1 text-sm text-slate-300">Kurz trinken, umsteigen – und weiter geht’s.</p>
+                <button
+                  onClick={() => {
+                    reset(kind)
+                    navigate(`/live/${THEME[nextPart.kind].path}?ps=${nextPart.plan_session_id}&part=${nextPart.part}`)
+                  }}
+                  className={clsx('mt-4 inline-flex items-center gap-2 rounded-xl px-5 py-3 font-semibold', THEME[nextPart.kind].button)}
+                >
+                  Weiter mit Teil {nextPart.part + 1} <ArrowRight className="h-5 w-5" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {result?.plan_notes.map((n) => (
+          <div key={n} className="flex items-start gap-2 rounded-xl border border-line bg-panel-2/60 p-3 text-sm text-slate-300">
+            <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> Plan angepasst: {n}
+          </div>
+        ))}
+
+        {result && !workout.assessment && !nextPart && (
+          <FeedbackCard sessionId={result.session.id} planned={!!workout.planSessionId} />
+        )}
+      </div>
+
+      <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatTile label="Zeit" value={fmtTime(s.duration_s)} />
         <StatTile label="Distanz" value={kind === 'pm5' ? fmtMeters(s.distance_m) : fmtKm(s.distance_m)} />
         {kind === 'pm5' ? (
@@ -544,19 +869,25 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         <StatTile label="Ø Puls" value={s.avg_hr ?? '–'} sub={s.max_hr ? `max. ${s.max_hr}` : undefined} />
         <StatTile label="Kalorien" value={`${s.calories} kcal`} />
         <StatTile label="Splits" value={dev.splits.length} />
-        <StatTile label="Abstand zum Plan" value={`${gap >= 0 ? '+' : '−'}${Math.abs(gap)} m`} />
+        {workout.assessment ? (
+          <StatTile label="Art" value="Test" />
+        ) : (
+          <StatTile label="Abstand zum Plan" value={`${gap >= 0 ? '+' : '−'}${Math.abs(gap)} m`} />
+        )}
       </div>
 
       <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-        <button onClick={done} className={clsx('flex-1 rounded-xl py-3.5 font-semibold', theme.button)}>
-          Fertig
+        <button onClick={done} className={clsx('flex-1 rounded-xl py-3.5 font-semibold', nextPart ? 'border border-line bg-panel-2 text-white' : theme.button)}>
+          {nextPart ? 'Für heute aufhören' : 'Fertig'}
         </button>
-        <button
-          onClick={() => start(kind, workout.id)}
-          className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
-        >
-          <RotateCcw className="h-4 w-4" /> Nochmal
-        </button>
+        {!workout.planSessionId && (
+          <button
+            onClick={() => start(kind, workout)}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
+          >
+            <RotateCcw className="h-4 w-4" /> Nochmal
+          </button>
+        )}
         <Link
           to="/history"
           onClick={() => reset(kind)}

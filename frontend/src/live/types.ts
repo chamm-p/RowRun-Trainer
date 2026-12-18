@@ -15,6 +15,7 @@ export interface LiveSample {
   // Laufen (MyRun)
   speed_kmh?: number
   pace_s_per_km?: number
+  incline_pct?: number
 }
 
 export interface Split {
@@ -36,19 +37,45 @@ export interface DeviceStatus {
   simulated: boolean
 }
 
+export type Category = 'easy' | 'long' | 'interval' | 'goal' | 'test'
+
+/** Eine gespeicherte Einheit (so wie sie das Backend liefert). */
 export interface SessionSummary {
   id: string
   kind: DeviceKind
-  workoutId: string
+  workout_id: string
   title: string
-  startedAt: string // ISO
+  started_at: string // ISO
   duration_s: number
   distance_m: number
   avg_hr: number | null
   max_hr: number | null
   calories: number
-  avg_pace_s_per_500m?: number
-  avg_watts?: number
-  avg_speed_kmh?: number
-  ghost_gap_m?: number // > 0: vor dem Plan
+  avg_pace_s_per_500m?: number | null
+  avg_watts?: number | null
+  avg_speed_kmh?: number | null
+  avg_incline_pct?: number | null
+  ghost_gap_m?: number | null // > 0: vor dem Plan
+  level_adjust_pct?: number
+  feedback?: -1 | 0 | 1 | null
+  category?: Category | null
+  plan_session_id?: string | null
+  part?: number | null
+  is_assessment?: boolean
+}
+
+/** Was nach dem Speichern zurückkommt. */
+export interface SaveResult {
+  session: SessionSummary
+  assessment: {
+    kind: DeviceKind
+    level: number
+    previous_level: number | null
+    capacity: number
+    hrr_pct: number
+    avg_hr: number
+    work: number
+  } | null
+  plan_notes: string[]
+  next_part: { plan_session_id: string; part: number; kind: DeviceKind } | null
 }

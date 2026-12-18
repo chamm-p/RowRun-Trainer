@@ -1,0 +1,59 @@
+# RowRun Trainer – kompletter Stack auf dem Mac.
+#
+#   docker compose up -d --build
+#   → http://localhost:5173  (vom iPad/iPhone: http://<mac-name>.local:5173)
+#
+# Beim ersten Aufruf legt man in der Web-App das Admin-Konto an. Öffentliche Adresse und
+# Keycloak werden danach in der Web-App unter „Einstellungen“ eingetragen – nicht hier.
+
+name: rowrun-trainer
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rowrun
+      POSTGRES_USER: rowrun
+      # Nur im internen Docker-Netz erreichbar (kein Port nach außen).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rowrun-local}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rowrun -d rowrun"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://rowrun:${POSTGRES_PASSWORD:-rowrun-local}@db:5432/rowrun
+    # Entwicklung: Code einbinden und bei Änderungen neu laden.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./backend/app:/app/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    image: node:22-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0 --port 5173"
+    environment:
+      VITE_POLL: "1"
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  frontend_node_modules:

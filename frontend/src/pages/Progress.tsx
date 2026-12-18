@@ -15,7 +15,7 @@ function weeklyVolume(sessions: SessionSummary[]) {
     const end = new Date(start)
     end.setDate(end.getDate() + 7)
     const inWeek = sessions.filter((s) => {
-      const t = new Date(s.startedAt).getTime()
+      const t = new Date(s.started_at).getTime()
       return t >= start.getTime() && t < end.getTime()
     })
     return {
@@ -27,13 +27,13 @@ function weeklyVolume(sessions: SessionSummary[]) {
 }
 
 /** Durchschnittswert je Woche, um den Trend zu zeigen. */
-function weeklyAverage(sessions: SessionSummary[], pick: (s: SessionSummary) => number | undefined) {
+function weeklyAverage(sessions: SessionSummary[], pick: (s: SessionSummary) => number | null | undefined) {
   const thisWeek = weekStart(new Date())
   return Array.from({ length: WEEKS }, (_, i) => {
     const start = new Date(thisWeek)
     start.setDate(start.getDate() - (WEEKS - 1 - i) * 7)
     const vals = sessions
-      .filter((s) => weekStart(new Date(s.startedAt)).getTime() === start.getTime())
+      .filter((s) => weekStart(new Date(s.started_at)).getTime() === start.getTime())
       .map(pick)
       .filter((v): v is number => v != null)
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null

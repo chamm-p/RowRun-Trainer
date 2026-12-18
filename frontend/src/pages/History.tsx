@@ -17,7 +17,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 function groupByWeek(sessions: SessionSummary[]) {
   const groups = new Map<number, SessionSummary[]>()
   for (const s of sessions) {
-    const key = weekStart(new Date(s.startedAt)).getTime()
+    const key = weekStart(new Date(s.started_at)).getTime()
     groups.set(key, [...(groups.get(key) ?? []), s])
   }
   return [...groups.entries()].sort((a, b) => b[0] - a[0])
@@ -50,6 +50,12 @@ export default function HistoryPage() {
           ))}
         </div>
       </header>
+
+      {shown.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-line p-10 text-center text-slate-500">
+          Noch keine Einheiten gespeichert.
+        </div>
+      )}
 
       {groupByWeek(shown).map(([key, list]) => {
         const start = new Date(key)

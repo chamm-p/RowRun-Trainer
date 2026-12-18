@@ -10,7 +10,7 @@ export function fmtTime(seconds: number): string {
 }
 
 /** Ruder-Pace mit Zehntel: 1:58.4 */
-export function fmtPace500(seconds: number | undefined): string {
+export function fmtPace500(seconds: number | null | undefined): string {
   if (!seconds || !isFinite(seconds) || seconds <= 0 || seconds > 600) return '–:––.–'
   const tenths = Math.round(seconds * 10)
   const m = Math.floor(tenths / 600)
@@ -19,7 +19,7 @@ export function fmtPace500(seconds: number | undefined): string {
 }
 
 /** Lauf-Pace pro km: 5:24 */
-export function fmtPaceKm(seconds: number | undefined): string {
+export function fmtPaceKm(seconds: number | null | undefined): string {
   if (!seconds || !isFinite(seconds) || seconds <= 0 || seconds > 1800) return '–:––'
   const t = Math.round(seconds)
   return `${Math.floor(t / 60)}:${pad(t % 60)}`
@@ -33,7 +33,7 @@ export function fmtKm(m: number, digits = 2): string {
   return `${(m / 1000).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits })} km`
 }
 
-export function fmtSpeed(kmh: number | undefined): string {
+export function fmtSpeed(kmh: number | null | undefined): string {
   if (kmh == null || !isFinite(kmh)) return '–'
   return kmh.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }

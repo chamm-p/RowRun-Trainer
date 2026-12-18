@@ -1,22 +1,23 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
-import { mockHistory } from '../data/mockHistory'
+import { api } from '../auth/api'
 import type { SessionSummary } from '../live/types'
 
 interface HistoryStore {
   sessions: SessionSummary[]
+  loaded: boolean
+  load: () => Promise<void>
   add: (s: SessionSummary) => void
-  resetDemo: () => void
+  replace: (s: SessionSummary) => void
 }
 
-// Vorläufig im Browser gespeichert (localStorage). Später kommen die Sessions vom Backend.
-export const useHistory = create<HistoryStore>()(
-  persist(
-    (set) => ({
-      sessions: mockHistory(),
-      add: (s) => set((st) => ({ sessions: [s, ...st.sessions] })),
-      resetDemo: () => set({ sessions: mockHistory() }),
-    }),
-    { name: 'rowrun-history', version: 1 },
-  ),
-)
+// Einheiten liegen pro Nutzer auf dem Server; hier nur zwischengespeichert.
+export const useHistory = create<HistoryStore>((set) => ({
+  sessions: [],
+  loaded: false,
+  load: async () => {
+    const sessions = await api<SessionSummary[]>('/api/sessions')
+    set({ sessions, loaded: true })
+  },
+  add: (s) => set((st) => ({ sessions: [s, ...st.sessions] })),
+  replace: (s) => set((st) => ({ sessions: st.sessions.map((x) => (x.id === s.id ? s : x)) })),
+}))
