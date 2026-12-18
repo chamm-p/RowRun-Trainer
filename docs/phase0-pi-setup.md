@@ -1,0 +1,177 @@
+# Phase 0 – Pis einrichten und Bluetooth testen
+
+Ziel: Für alle drei Verbindungen klären, ob und wie sie funktionieren.
+
+1. **PM5:** Daten kommen an; die Felder stimmen mit der Anzeige am PM5 überein.
+2. **MyRun:** Welche Services gibt es (FTMS, RSC, eigene)? Ist ein Control Point zur Steuerung vorhanden?
+3. **Puls:** Kommt der Puls von der Garmin und von der Apple Watch (mit App) an?
+
+Die Ergebnisse kommen in [phase0-ergebnisse.md](phase0-ergebnisse.md).
+
+---
+
+## 0. Schnelltest am Mac (optional, ohne Pi)
+
+Das Testskript läuft auch auf dem Mac. So lässt sich der PM5 prüfen, bevor die Pis bereit sind.
+
+```bash
+python3 -m venv .venv
+```
+```bash
+.venv/bin/pip install -r tools/requirements.txt
+```
+```bash
+.venv/bin/python tools/zulu_probe.py scan
+```
+
+macOS fragt beim ersten Mal, ob das Terminal Bluetooth verwenden darf. Auf dem Mac sind die
+Geräteadressen lange UUIDs statt MAC-Adressen; sie gelten nur für diesen Mac.
+
+---
+
+## 1. Pi Zero 2W vorbereiten (für beide Pis gleich)
+
+1. **Raspberry Pi Imager** auf dem Mac öffnen:
+   - Gerät: *Raspberry Pi Zero 2 W*
+   - System: *Raspberry Pi OS Lite (64-bit)*
+   - In den Einstellungen:
+     - Hostname: `zulu-rower` bzw. `zulu-runner`
+     - Benutzer: z. B. `zulu`, eigenes Passwort
+     - WLAN: Heimnetz, Land `DE`
+     - SSH aktivieren, am besten mit SSH-Schlüssel
+2. SD-Karte einlegen, Pi in die Nähe des Geräts stellen und starten. Nach 1–2 Minuten ist er per SSH erreichbar:
+   ```bash
+   ssh zulu@zulu-rower.local
+   ```
+3. Auf dem Pi das System aktualisieren und die Pakete installieren:
+   ```bash
+   sudo apt update && sudo apt full-upgrade -y
+   ```
+   ```bash
+   sudo apt install -y python3-venv bluez git
+   ```
+4. Bluetooth prüfen. Hier sollte `Powered: yes` stehen:
+   ```bash
+   bluetoothctl show
+   ```
+
+## 2. Testskript auf den Pi bringen
+
+Solange es noch kein Git-Repository gibt, die Dateien vom Mac kopieren
+(im Ordner `zulu-training` ausführen):
+
+```bash
+scp -r tools zulu@zulu-rower.local:~/zulu-tools
+```
+
+Auf dem Pi:
+
+```bash
+cd ~/zulu-tools && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+```bash
+.venv/bin/python zulu_probe.py selftest
+```
+
+## 3. Tests
+
+Alle Befehle auf dem Pi im Ordner `~/zulu-tools`. Abkürzung für diese Anleitung:
+`probe` = `.venv/bin/python zulu_probe.py`.
+
+> Wichtig: Andere Apps (ErgData, Zwift, Technogym-App) dürfen während des Tests **nicht**
+> mit dem Gerät verbunden sein. Am einfachsten die Bluetooth-Verbindung am iPhone/iPad trennen.
+
+### 3.1 Umgebung scannen
+
+```bash
+.venv/bin/python zulu_probe.py scan --timeout 15
+```
+
+Geräte mit erkannten Services werden markiert: `⭐ PM5`, `⭐ FTMS`, `⭐ RSC`, `⭐ Puls`.
+
+### 3.2 PM5 (auf `zulu-rower`)
+
+1. PM5 aufwecken (eine Taste drücken). Falls er nicht gefunden wird: im PM5-Menü
+   *Connect* bzw. *Verbinden* öffnen.
+2. Live-Daten mit Aufzeichnung:
+   ```bash
+   .venv/bin/python zulu_probe.py pm5 --record recordings/pm5-test1.jsonl
+   ```
+3. Ein kurzes Workout rudern (z. B. *Just Row* 2–3 Minuten) und dann ein festes Workout
+   (z. B. 500 m), damit auch Split- und Workout-Ende-Daten kommen.
+4. Prüfen: Stimmen Zeit, Distanz, Pace/500 m, SPM und Watt mit der PM5-Anzeige überein?
+5. Optional die komplette Service-Liste speichern:
+   ```bash
+   .venv/bin/python zulu_probe.py inspect <PM5-ADRESSE> --json recordings/pm5-services.json
+   ```
+
+### 3.3 MyRun (auf `zulu-runner`)
+
+1. MyRun einschalten. Ist er mit Zwift oder der Technogym-App verbunden, diese Verbindung trennen.
+2. Scannen und die Adresse des MyRun notieren:
+   ```bash
+   .venv/bin/python zulu_probe.py scan --timeout 20
+   ```
+   Wenn kein Eintrag mit `⭐ FTMS` oder `⭐ RSC` auftaucht, mit `--all` erneut scannen und
+   nach dem Namen suchen.
+3. **Alle Services auflisten und speichern.** Das ist das wichtigste Ergebnis für MyRun:
+   ```bash
+   .venv/bin/python zulu_probe.py inspect <MYRUN-ADRESSE> --json recordings/myrun-services.json
+   ```
+4. Live-Daten beim Gehen und Laufen, dabei Geschwindigkeit und Steigung (falls vorhanden) ändern:
+   ```bash
+   .venv/bin/python zulu_probe.py ftms <MYRUN-ADRESSE> --record recordings/myrun-test1.jsonl
+   ```
+   - Am Anfang zeigt das Skript die unterstützten Funktionen, den Geschwindigkeitsbereich und
+     ob ein **Control Point** zur Steuerung vorhanden ist. Es sendet **keine** Steuerbefehle.
+   - Erscheint `_unerwartete_restbytes`, weichen die Daten vom Standard ab. Die Aufzeichnung
+     enthält die Rohdaten für die Auswertung.
+5. **Bluetooth Classic prüfen** (für die inoffizielle Steuerung wie in qdomyos-zwift):
+   ```bash
+   bluetoothctl --timeout 20 scan on
+   ```
+   Erscheint der MyRun dort zusätzlich mit einer anderen Adresse oder als Classic-Gerät, bitte notieren.
+
+### 3.4 Puls (auf beiden Pis testen)
+
+**Garmin Epix 2:** In den Steuerungen bzw. im Menü einer Aktivität *Herzfrequenz übertragen*
+aktivieren.
+
+**Apple Watch:** Eine watchOS-App installieren, die den Puls als Bluetooth-Herzfrequenzsensor
+sendet (z. B. *HeartCast* oder *BlueHeart*; Auswahl im App Store prüfen) und die Übertragung starten.
+
+Dann:
+
+```bash
+.venv/bin/python zulu_probe.py hr --record recordings/hr-garmin.jsonl
+```
+
+- Am PM5-Pi zusätzlich testen, ob **PM5 und Puls gleichzeitig** laufen: die Befehle `pm5` und `hr`
+  in zwei SSH-Fenstern parallel starten.
+- Gleiches am MyRun-Pi mit `ftms` und `hr`.
+- Hinweis: Viele Pulssensoren erlauben nur eine oder zwei Verbindungen gleichzeitig. Andere
+  Empfänger (z. B. das Handy) dabei trennen.
+
+### 3.5 Funk-Stabilität
+
+Den Test aus 3.2 bzw. 3.3 einmal **20–30 Minuten** laufen lassen, mit Aufzeichnung. Prüfen,
+ob die Verbindung abreißt (`⚠️ Verbindung getrennt`) und ob SSH (WLAN) stabil bleibt.
+Der Pi Zero 2W nutzt einen gemeinsamen Funkchip für WLAN und Bluetooth.
+
+## 4. Ergebnisse zurück auf den Mac
+
+Im Ordner `zulu-training` auf dem Mac:
+
+```bash
+mkdir -p recordings
+```
+```bash
+scp -r zulu@zulu-rower.local:~/zulu-tools/recordings recordings/rower
+```
+```bash
+scp -r zulu@zulu-runner.local:~/zulu-tools/recordings recordings/runner
+```
+
+Der Ordner `recordings/` wird nicht ins Git-Repository übernommen (`.gitignore`), weil er
+Gesundheitsdaten enthalten kann. Die Aufzeichnungen dienen später als Testdaten für den
+MQTT-Simulator.

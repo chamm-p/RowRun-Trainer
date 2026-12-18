@@ -1,0 +1,30 @@
+# zulu-training
+
+Heim-Trainingssystem für **Concept2 RowErg (PM5)** und **Technogym MyRun**:
+Zwei Raspberry Pi Zero 2W leiten die Bluetooth-Daten an eine Web-App weiter, die in Docker auf
+dem Mac läuft und auf iPad oder iPhone im Browser genutzt wird.
+
+Das vollständige Konzept steht in [KONZEPT.md](KONZEPT.md).
+
+## Aktueller Stand: Phase 0 – Machbarkeit
+
+Geprüft wird, ob alle drei Bluetooth-Wege funktionieren: PM5, MyRun und Puls (Garmin / Apple Watch).
+
+| Datei | Zweck |
+|---|---|
+| [tools/zulu_probe.py](tools/zulu_probe.py) | Testskript: Geräte scannen, Services auflisten, Live-Daten von PM5, Laufband (FTMS) und Pulssensor anzeigen und aufzeichnen |
+| [docs/phase0-pi-setup.md](docs/phase0-pi-setup.md) | Pi einrichten und Testablauf Schritt für Schritt |
+| [docs/phase0-ergebnisse.md](docs/phase0-ergebnisse.md) | Vorlage für die Testergebnisse |
+
+## Geplante Struktur
+
+```
+zulu-training/
+├── KONZEPT.md
+├── docker-compose.yml   # ab Phase 1: mosquitto, db, backend, frontend
+├── backend/             # FastAPI (ab Phase 1)
+├── frontend/            # React + Vite PWA (ab Phase 1)
+├── bridge/              # Python-Dienst für die Pis, ohne Docker (ab Phase 1)
+├── tools/               # Test- und Hilfsskripte
+└── docs/                # Anleitungen und Ergebnisse
+```
