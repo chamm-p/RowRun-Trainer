@@ -16,6 +16,18 @@ Geprüft wird, ob alle drei Bluetooth-Wege funktionieren: PM5, MyRun und Puls (G
 | [docs/phase0-pi-setup.md](docs/phase0-pi-setup.md) | Pi einrichten und Testablauf Schritt für Schritt |
 | [docs/phase0-ergebnisse.md](docs/phase0-ergebnisse.md) | Vorlage für die Testergebnisse |
 
+## Web-Frontend (Entwicklung)
+
+Läuft ohne Backend und ohne Bridges: PM5- und MyRun-Daten werden im Browser simuliert
+(Zeitraffer über den Knopf „Simulation 1×“ oben rechts in der Live-Ansicht).
+
+```bash
+docker compose -f docker-compose.dev.yml up -d
+```
+
+- Am Mac: http://localhost:5173
+- Vom iPad/iPhone im Heimnetz: `http://<mac-name>.local:5173`
+
 ## Geplante Struktur
 
 ```

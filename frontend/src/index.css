@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --color-ink: #070a12;
+  --color-panel: #0d121e;
+  --color-panel-2: #141a29;
+  --color-line: #222a3c;
+  --color-row: #22d3ee;
+  --color-run: #fb923c;
+  --color-good: #4ade80;
+  --color-bad: #f87171;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  background: var(--color-ink);
+  color: #e2e8f0;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+/* Dezente Hintergrund-Lichter */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 40rem at 10% -10%, rgb(34 211 238 / 0.08), transparent 60%),
+    radial-gradient(50rem 35rem at 110% 10%, rgb(251 146 60 / 0.07), transparent 60%);
+}
+
+button {
+  cursor: pointer;
+}
+
+@keyframes lane {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -48px 0;
+  }
+}
