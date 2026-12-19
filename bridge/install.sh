@@ -37,9 +37,20 @@ if [[ -f "$STATE/config.yaml" ]]; then
   # Passwort und übrige Einstellungen bleiben, nur der Server wird übernommen
   sed -i "s|^server:.*|server: $SERVER|" "$STATE/config.yaml"
   echo "▶ config.yaml ist schon da, Server auf $SERVER gesetzt ($STATE/config.yaml)"
+  read -r -s -p "Neues Bridge-Passwort (Enter = bisheriges behalten): " PASSWORD
+  echo
+  if [[ -n "$PASSWORD" ]]; then
+    PASSWORD="${PASSWORD//[[:space:]]/}"
+    grep -v '^password:' "$STATE/config.yaml" > "$STATE/config.yaml.new"
+    echo "password: \"$PASSWORD\"" >> "$STATE/config.yaml.new"
+    chmod 600 "$STATE/config.yaml.new"
+    mv "$STATE/config.yaml.new" "$STATE/config.yaml"
+    echo "▶ Passwort ersetzt"
+  fi
 else
   read -r -s -p "Bridge-Passwort (aus der Web-App): " PASSWORD
   echo
+  PASSWORD="${PASSWORD//[[:space:]]/}"
   umask 077
   cat > "$STATE/config.yaml" <<EOF
 server: $SERVER
