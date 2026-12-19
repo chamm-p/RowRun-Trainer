@@ -23,6 +23,7 @@ import { useProfile, type Profile } from '../store/profile'
 import { useVideos } from '../store/videos'
 import { Card, SectionTitle } from '../components/ui'
 import { inputClass } from './Login'
+import { DevicesSection, HeartRateSection } from './SettingsDevices'
 
 interface SettingsData {
   public_base_url: string
@@ -132,6 +133,8 @@ export default function Settings() {
       </section>
 
       <ProfileSection />
+      <HeartRateSection />
+      <DevicesSection isAdmin={isAdmin} />
 
       {isAdmin && <AdminSettings />}
       {isAdmin && <VideoSourceSettings />}

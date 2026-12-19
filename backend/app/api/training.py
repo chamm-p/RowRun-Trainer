@@ -51,6 +51,7 @@ def profile_out(p: Profile) -> dict:
         "weight_kg": p.weight_kg,
         "sex": p.sex,
         "max_speed_kmh": p.max_speed_kmh or 16.0,
+        "hr_sensor": {"mode": p.hr_sensor_mode or "off", "name": p.hr_sensor_name, "address": p.hr_sensor_address},
         "complete": bool(p.birth_year and p.resting_hr),
         "capacity_row": p.capacity_row,
         "capacity_run": p.capacity_run,

@@ -13,7 +13,8 @@ import {
 import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
-import type { Body } from './calories'
+import { kcalPerSecond, type Body } from './calories'
+import { bridgeFor, deviceReady, freshReading, setDeviceSession } from './devices'
 import { createSim, stepSim, type SimState } from './simulator'
 import { announceBeep, countdownBeep } from './sound'
 import {
@@ -25,6 +26,7 @@ import {
   type BeltTarget,
   type Control,
   type ControlMode,
+  type TreadmillCommand,
 } from './treadmill'
 import type { DeviceKind, DeviceStatus, LiveSample, SaveResult, SessionSummary, Split } from './types'
 
@@ -76,8 +78,15 @@ const MAX_SAMPLES = 1600
 const SPLIT_M: Record<DeviceKind, number> = { pm5: 500, myrun: 1000 }
 const MIN_TEST_S = 240 // so viel vom 5-min-Test muss gelaufen sein
 
+type Source = 'bridge' | 'sim'
+
 interface Acc {
+  source: Source // echte Daten von der Bridge oder Simulation
   sim: SimState
+  t: number // Trainingszeit mit Bridge (ohne Pausen)
+  dist: number // Distanz seit Start (Bridge)
+  lastDist: number | null // letzter Zählerstand des Geräts, null = neu aufsetzen
+  cal: number
   startedAt: string
   hrSum: number
   hrN: number
@@ -96,10 +105,16 @@ interface Acc {
 const accs: Partial<Record<DeviceKind, Acc>> = {}
 const timers: Partial<Record<DeviceKind, ReturnType<typeof setInterval>>> = {}
 const payloads: Partial<Record<DeviceKind, Record<string, unknown>>> = {}
+const sources: Partial<Record<DeviceKind, Source>> = {}
 
-function newAcc(): Acc {
+function newAcc(source: Source): Acc {
   return {
+    source,
     sim: createSim(),
+    t: 0,
+    dist: 0,
+    lastDist: null,
+    cal: 0,
     startedAt: new Date().toISOString(),
     hrSum: 0, hrN: 0, hrMax: 0, wattSum: 0, inclineSum: 0, n: 0,
     splitStartDist: 0, splitStartT: 0, splitHrSum: 0, splitHrN: 0, splitWattSum: 0, splitN: 0,
@@ -152,12 +167,19 @@ export function planTarget(w: Workout, t: number, adj: Adjust[]): BeltTarget {
 }
 
 /** Automatik: Änderungen 3 s vorher ankündigen, dann übernehmen. */
-function autoControl(c: Control, w: Workout, t: number, adj: Adjust[], quiet: boolean): Control {
+function autoControl(
+  c: Control,
+  w: Workout,
+  t: number,
+  adj: Adjust[],
+  quiet: boolean,
+  send: (cmd: TreadmillCommand) => void,
+): Control {
   // Blick 3 s voraus: So greift die Änderung genau zum Abschnittswechsel.
   const want = planTarget(w, t + ANNOUNCE_S, adj)
   if (c.pending && t >= c.pending.at) {
     const { at: _at, ...target } = c.pending
-    sendTreadmill({ type: 'set', ...target })
+    send({ type: 'set', ...target })
     return { ...c, target, pending: null }
   }
   if (sameTarget(want, c.target)) return c.pending ? { ...c, pending: null } : c
@@ -192,6 +214,19 @@ export const useLive = create<LiveStore>((set, get) => {
   const patch = (kind: DeviceKind, p: Partial<DeviceLive>) =>
     set((s) => ({ devices: { ...s.devices, [kind]: { ...s.devices[kind], ...p } } }))
 
+  /** Befehl ans Laufband: mit Bridge über das Backend, sonst folgt der Simulator direkt. */
+  const belt = (cmd: TreadmillCommand) => {
+    sendTreadmill(cmd)
+    if (sources.myrun !== 'bridge') return
+    const setError = (error: string | null) => {
+      const c = get().devices.myrun.control
+      if ((c.error ?? null) !== error) patch('myrun', { control: { ...c, error } })
+    }
+    api('/api/devices/myrun/cmd', { body: cmd })
+      .then(() => setError(null))
+      .catch((e) => setError((e as Error).message))
+  }
+
   const send = async (kind: DeviceKind) => {
     const body = payloads[kind]
     if (!body) return
@@ -211,7 +246,8 @@ export const useLive = create<LiveStore>((set, get) => {
   const finish = (kind: DeviceKind) => {
     clearTimer(kind)
     const dev = get().devices[kind]
-    if (dev.control.mode !== 'off') sendTreadmill({ type: 'stop' }) // Ende der Einheit: Band anhalten
+    if (dev.control.mode !== 'off') belt({ type: 'stop' }) // Ende der Einheit: Band anhalten
+    if (sources[kind] === 'bridge') setDeviceSession(kind, false)
     const acc = accs[kind]
     const w = dev.workout
     const cur = dev.current
@@ -269,19 +305,11 @@ export const useLive = create<LiveStore>((set, get) => {
     let sample = dev.current
     let splits = dev.splits
     const fresh: LiveSample[] = []
-
     let control = dev.control
     const b = body()
-    for (let i = 0; i < get().simSpeed; i++) {
-      if (control.mode === 'auto') {
-        const before = control.pending
-        control = autoControl(control, w, acc.sim.t, dev.adjust, i > 0)
-        if (i > 0 && !before && control.pending) announceBeep(true) // im Zeitraffer trotzdem ankündigen
-      }
-      sample = stepSim(kind, w, acc.sim, TICK_MS / 1000, dev.adjust, {
-        belt: control.mode !== 'off' ? control.target : null,
-        body: b,
-      })
+    const dt = TICK_MS / 1000
+
+    const record = (sample: LiveSample) => {
       fresh.push(sample)
       if (sample.hr != null) {
         acc.hrSum += sample.hr
@@ -295,7 +323,6 @@ export const useLive = create<LiveStore>((set, get) => {
       acc.n++
       acc.splitWattSum += sample.watts ?? 0
       acc.splitN++
-
       if (sample.distance_m - acc.splitStartDist >= splitLen) {
         const time = sample.t - acc.splitStartT
         splits = [
@@ -314,7 +341,54 @@ export const useLive = create<LiveStore>((set, get) => {
         acc.splitStartT = sample.t
         acc.splitHrSum = acc.splitHrN = acc.splitWattSum = acc.splitN = 0
       }
-      if (sample.t >= total) break
+    }
+
+    if (acc.source === 'bridge') {
+      // Echte Werte: Zeit führt die App (pausierbar), Distanz kommt als Zählerstand vom Gerät.
+      acc.t += dt
+      if (control.mode === 'auto') control = autoControl(control, w, acc.t, dev.adjust, false, belt)
+      const r = freshReading(kind)
+      if (r?.distance_m != null) {
+        const d = r.distance_m
+        // Zähler springt zurück (neues Workout am PM5, Band neu gestartet): neu aufsetzen.
+        const delta = acc.lastDist != null && d >= acc.lastDist ? d - acc.lastDist : 0
+        if (delta < 60) acc.dist += delta // unplausible Sprünge ignorieren
+        acc.lastDist = d
+      }
+      const hr = r?.hr ?? null
+      const work = kind === 'pm5'
+        ? { watts: r?.watts ?? 0 }
+        : { speed_kmh: r?.speed_kmh ?? 0, incline_pct: r?.incline_pct ?? 0 }
+      if (r) acc.cal += kcalPerSecond(kind, b, hr, work) * dt
+      sample = {
+        t: acc.t,
+        distance_m: acc.dist,
+        hr,
+        calories: acc.cal,
+        stale: !r,
+        ...(kind === 'pm5'
+          ? { pace_s_per_500m: r?.pace_s_per_500m, watts: r?.watts ?? 0, spm: r?.spm ?? 0 }
+          : {
+              speed_kmh: r?.speed_kmh ?? 0,
+              pace_s_per_km: r?.pace_s_per_km ?? 0,
+              incline_pct: r?.incline_pct ?? 0,
+            }),
+      }
+      record(sample)
+    } else {
+      for (let i = 0; i < get().simSpeed; i++) {
+        if (control.mode === 'auto') {
+          const before = control.pending
+          control = autoControl(control, w, acc.sim.t, dev.adjust, i > 0, belt)
+          if (i > 0 && !before && control.pending) announceBeep(true) // im Zeitraffer trotzdem ankündigen
+        }
+        sample = stepSim(kind, w, acc.sim, dt, dev.adjust, {
+          belt: control.mode !== 'off' ? control.target : null,
+          body: b,
+        })
+        record(sample)
+        if (sample.t >= total) break
+      }
     }
 
     patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits, control })
@@ -336,7 +410,12 @@ export const useLive = create<LiveStore>((set, get) => {
       delete accs[kind]
       delete payloads[kind]
       const dev = get().devices[kind]
-      const mode: ControlMode = kind === 'myrun' ? (opts?.control ?? 'off') : 'off'
+      const real = deviceReady(kind)
+      sources[kind] = real ? 'bridge' : 'sim'
+      if (real) setDeviceSession(kind, true) // Bridge verbindet den Pulssensor dieser Person
+      // Mit echter Bridge nur steuern, wenn das Laufband es kann.
+      const canControl = !real || !!bridgeFor(kind)?.control
+      const mode: ControlMode = kind === 'myrun' && canControl ? (opts?.control ?? 'off') : 'off'
       const control: Control = mode === 'off' ? CONTROL_OFF : { mode, target: planTarget(workout, 0, []), pending: null }
       patch(kind, {
         ...initialDevice(kind),
@@ -344,7 +423,7 @@ export const useLive = create<LiveStore>((set, get) => {
         countdown: COUNTDOWN_S,
         workout,
         control,
-        status: { ...dev.status, state: 'active' },
+        status: { ...dev.status, bridge: bridgeFor(kind)?.bridge ?? dev.status.bridge, state: 'active', simulated: !real },
       })
       countdownBeep(COUNTDOWN_S)
       countdowns[kind] = setInterval(() => {
@@ -355,21 +434,23 @@ export const useLive = create<LiveStore>((set, get) => {
           return
         }
         clearCountdown(kind)
-        accs[kind] = newAcc() // Startzeit erst nach dem Countdown
+        accs[kind] = newAcc(sources[kind] ?? 'sim') // Startzeit erst nach dem Countdown
         const c = get().devices[kind].control
-        if (c.mode !== 'off' && c.target) sendTreadmill({ type: 'set', ...c.target })
+        if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
         patch(kind, { phase: 'running', countdown: null })
         run(kind)
       }, 1000)
     },
     pause: (kind) => {
       clearTimer(kind)
-      if (get().devices[kind].control.mode !== 'off') sendTreadmill({ type: 'stop' })
+      if (get().devices[kind].control.mode !== 'off') belt({ type: 'stop' })
       patch(kind, { phase: 'paused' })
     },
     resume: (kind) => {
       const c = get().devices[kind].control
-      if (c.mode !== 'off' && c.target) sendTreadmill({ type: 'set', ...c.target })
+      if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
+      const acc = accs[kind]
+      if (acc) acc.lastDist = null // Weg während der Pause nicht mitzählen
       patch(kind, { phase: 'running' })
       run(kind)
     },
@@ -380,7 +461,8 @@ export const useLive = create<LiveStore>((set, get) => {
     reset: (kind) => {
       clearTimer(kind)
       clearCountdown(kind)
-      if (get().devices[kind].control.mode !== 'off') sendTreadmill({ type: 'stop' })
+      if (get().devices[kind].control.mode !== 'off') belt({ type: 'stop' })
+      if (sources[kind] === 'bridge' && get().devices[kind].phase !== 'finished') setDeviceSession(kind, false)
       delete accs[kind]
       delete payloads[kind]
       patch(kind, initialDevice(kind))
@@ -412,12 +494,12 @@ export const useLive = create<LiveStore>((set, get) => {
             ? planTarget(dev.workout, 0, dev.adjust)
             : { speed: 6, incline: 1 })
       const target = clampTarget({ speed: base.speed + dSpeed, incline: base.incline + dIncline }, maxSpeed())
-      if (dev.phase === 'running') sendTreadmill({ type: 'set', ...target })
+      if (dev.phase === 'running') belt({ type: 'set', ...target })
       // Eingriff von Hand schaltet die Automatik ab
       patch(kind, { control: { mode: 'manual', target, pending: null } })
     },
     stopBelt: (kind) => {
-      sendTreadmill({ type: 'stop' })
+      belt({ type: 'stop' })
       get().stop(kind)
     },
     adjustLevel: (kind, delta) => {

@@ -16,6 +16,7 @@ export interface LiveSample {
   speed_kmh?: number
   pace_s_per_km?: number
   incline_pct?: number
+  stale?: boolean // Bridge liefert gerade keine Werte
 }
 
 export interface Split {

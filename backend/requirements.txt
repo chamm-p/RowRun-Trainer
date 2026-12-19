@@ -14,3 +14,6 @@ authlib==1.6.5                      # OIDC: Discovery + JWKS-Prüfung
 
 # ─── Laufvideos von der NAS ───
 smbprotocol==1.15.0
+
+# ─── Bridges (MQTT) ───
+aiomqtt==2.3.0

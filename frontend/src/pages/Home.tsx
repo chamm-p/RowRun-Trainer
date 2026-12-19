@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { motion } from 'framer-motion'
 import { Bluetooth, ChevronRight, Flame } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -12,6 +13,7 @@ import { nextSession, usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
 import { NextSessionCard } from './Plan'
 import { useHistory } from '../store/history'
+import { bridgeFor, useDevices } from '../live/devices'
 
 function greeting(): string {
   const h = new Date().getHours()
@@ -148,6 +150,7 @@ export default function Home() {
 function DeviceCard({ kind, live }: { kind: DeviceKind; live: DeviceLive }) {
   const theme = THEME[kind]
   const active = live.phase === 'running' || live.phase === 'paused'
+  const bridge = useDevices((s) => bridgeFor(kind, s.bridges))
   return (
     <Card className="flex items-center gap-4">
       <KindBadge kind={kind} size="lg" />
@@ -159,8 +162,17 @@ function DeviceCard({ kind, live }: { kind: DeviceKind; live: DeviceLive }) {
             <span className="inline-flex items-center gap-1.5 text-good">
               <span className="h-2 w-2 animate-pulse rounded-full bg-good" /> Training läuft
             </span>
+          ) : bridge ? (
+            <span className={clsx(bridge.state === 'connected' && 'text-good')}>
+              {bridge.state === 'connected'
+                ? `${bridge.device?.name || 'Gerät'} verbunden`
+                : bridge.state === 'paused'
+                  ? `Bridge ${bridge.bridge} pausiert`
+                  : `Bridge ${bridge.bridge} sucht das Gerät`}
+              {bridge.simulated ? ' · Simulation' : ''}
+            </span>
           ) : (
-            <span>Bridge {live.status.bridge} offline · Simulation</span>
+            <span>Keine Bridge online · Simulation</span>
           )}
         </div>
       </div>

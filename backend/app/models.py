@@ -50,6 +50,10 @@ class Profile(Base):
     weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)  # für die Kalorienschätzung
     sex: Mapped[str | None] = mapped_column(String(1), nullable=True)  # m | w – nur für die Kalorienformel
     max_speed_kmh: Mapped[float] = mapped_column(Float, default=16.0)  # Obergrenze für die Laufbandsteuerung
+    # Pulssensor der Person (KONZEPT.md §5): off | any (jeder in der Nähe) | paired (Name + letzte Adresse)
+    hr_sensor_mode: Mapped[str] = mapped_column(String(8), default="off")
+    hr_sensor_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    hr_sensor_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Leistung bei ca. 70 % Herzfrequenzreserve: Rudern in Watt, Laufen in km/h (flach gerechnet)
     capacity_row: Mapped[float | None] = mapped_column(Float, nullable=True)
     capacity_run: Mapped[float | None] = mapped_column(Float, nullable=True)

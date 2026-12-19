@@ -1,0 +1,14 @@
+[Unit]
+Description=zulu-bridge (RowRun Trainer: Bluetooth -> MQTT)
+After=network-online.target bluetooth.target
+Wants=network-online.target bluetooth.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__REPO__/bridge
+ExecStart=__HOME__/.zulu-bridge/venv/bin/python -m zulu_bridge --config __HOME__/.zulu-bridge/config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

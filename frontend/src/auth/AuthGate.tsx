@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
+import { connectDevices } from '../live/devices'
 import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
@@ -68,6 +69,11 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     useProfile.setState({ profile: null })
     Promise.allSettled([useHistory.getState().load(), usePlan.getState().load(), useProfile.getState().load()])
   }, [checking, userId])
+
+  // Live-Verbindung zu den Bridges, solange jemand angemeldet ist.
+  useEffect(() => {
+    connectDevices(!checking && !!token)
+  }, [checking, token])
 
   if (!token) {
     verified = false

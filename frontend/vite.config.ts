@@ -15,7 +15,8 @@ export default defineConfig({
     proxy: {
       // xfwd: X-Forwarded-For weiterreichen, damit das Backend Heimnetz und extern unterscheiden kann.
       // changeOrigin: false lässt den Host stehen (Erkennung der öffentlichen Adresse).
-      '/api': { target: process.env.BACKEND_URL ?? 'http://localhost:8000', changeOrigin: false, xfwd: true },
+      // ws: auch den WebSocket /api/ws (Live-Daten der Bridges) weiterleiten.
+      '/api': { target: process.env.BACKEND_URL ?? 'http://localhost:8000', changeOrigin: false, xfwd: true, ws: true },
     },
   },
 })

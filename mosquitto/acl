@@ -1,0 +1,13 @@
+# Backend: liest alles, sendet Befehle.
+user backend
+topic readwrite zulu/#
+
+# Gemeinsamer Zugang aller Bridges (vereinfachte Variante bis HTTPS/Keycloak, siehe KONZEPT.md §15).
+# Eine Bridge darf Messwerte melden und Befehle lesen, aber keine Befehle senden.
+user bridge
+topic write zulu/+/status
+topic write zulu/+/live
+topic write zulu/+/event
+topic write zulu/+/scan
+topic write zulu/+/cmd/ack
+topic read zulu/+/cmd

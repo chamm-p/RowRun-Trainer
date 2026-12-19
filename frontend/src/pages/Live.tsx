@@ -13,6 +13,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Settings2,
   Square,
@@ -42,6 +43,7 @@ import {
   type Workout,
 } from '../data/workouts'
 import { ADJUST_RANGE, ADJUST_STEP, useLive, type DeviceLive } from '../live/store'
+import { bridgeAction, bridgeFor, useDevices, type BridgeView } from '../live/devices'
 import { unlockAudio } from '../live/sound'
 import { ModeSwitch, PendingBanner, TreadmillControl } from '../components/TreadmillControl'
 import { usePrefs } from '../store/prefs'
@@ -116,7 +118,7 @@ function LiveFor({ kind }: { kind: DeviceKind }) {
           ) : requested.error ? (
             <div className="mx-auto mt-16 max-w-md text-center text-slate-300">{requested.error}</div>
           ) : (
-            <PreStart kind={kind} workout={workout} dev={dev} />
+            <PreStart kind={kind} workout={workout} />
           ))}
         {(dev.phase === 'countdown' || dev.phase === 'running' || dev.phase === 'paused') && (
           <Running kind={kind} workout={workout} dev={dev} />
@@ -154,6 +156,18 @@ function TopBar({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; de
       </div>
       {dev.phase === 'paused' && (
         <span className="rounded-full bg-amber-400/15 px-3 py-1 text-xs font-semibold text-amber-300">Pausiert</span>
+      )}
+      {!dev.status.simulated && (dev.phase === 'running' || dev.phase === 'paused') && (
+        <span
+          className={clsx(
+            'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold',
+            dev.current?.stale ? 'bg-rose-500/15 text-rose-200' : 'bg-emerald-400/10 text-emerald-300',
+          )}
+          title={`Bridge ${dev.status.bridge}`}
+        >
+          <Radio className="h-3.5 w-3.5" />
+          {dev.current?.stale ? 'Keine Daten vom Gerät' : 'Live'}
+        </span>
       )}
       {dev.status.simulated && (
         <button
@@ -218,9 +232,17 @@ function AssessmentIntro({ kind }: { kind: DeviceKind }) {
 }
 
 /** Vor dem Start: Soll die App das Laufband steuern? Vorgabe ist „aus“. */
-function ControlChoice() {
+function ControlChoice({ locked }: { locked: boolean }) {
   const control = usePrefs((s) => s.control)
   const setControl = usePrefs((s) => s.setControl)
+  if (locked) {
+    return (
+      <div className="mt-4 rounded-2xl border border-line bg-panel/80 p-4 text-sm text-slate-400">
+        <div className="font-semibold text-white">Laufband steuern</div>
+        Dieses Laufband lässt sich über die Bridge (noch) nicht steuern. Du stellst Tempo und Steigung am Gerät ein.
+      </div>
+    )
+  }
   return (
     <div className="mt-4 rounded-2xl border border-line bg-panel/80 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -299,9 +321,69 @@ function Countdown({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
   )
 }
 
-function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
+/** Woher die Daten kommen: Bridge mit Gerät, Bridge sucht noch, oder Simulation. */
+function DeviceState({ kind, bridge, ready }: { kind: DeviceKind; bridge: BridgeView | null; ready: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const device = kind === 'pm5' ? 'PM5' : 'Laufband'
+  const act = (action: 'rediscover' | 'resume') => {
+    if (!bridge) return
+    setBusy(true)
+    bridgeAction(bridge.bridge, action).finally(() => setBusy(false))
+  }
+  if (ready && bridge) {
+    const hr = bridge.hr
+    return (
+      <div className="mt-4 flex items-start gap-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-3 text-sm">
+        <Radio className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+        <div className="text-emerald-100/90">
+          <b>{bridge.device?.name || device}</b> ist verbunden (Bridge {bridge.bridge}
+          {bridge.simulated ? ', simuliert' : ''}). Die Werte kommen live vom Gerät.
+          {hr && hr.state !== 'off' && <> Puls: {hr.state === 'connected' ? hr.name : 'Sensor wird gesucht …'}</>}
+        </div>
+      </div>
+    )
+  }
+  if (bridge) {
+    return (
+      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/90">
+        <Loader2 className={clsx('h-4 w-4 shrink-0', bridge.state === 'searching' && 'animate-spin')} />
+        <div className="min-w-0 flex-1">
+          {bridge.state === 'paused' ? (
+            <>Bridge <b>{bridge.bridge}</b> ist pausiert (z. B. für ErgData).</>
+          ) : (
+            <>Bridge <b>{bridge.bridge}</b> sucht das {device}. {kind === 'pm5' ? 'PM5 aufwecken (Taste drücken).' : 'Laufband einschalten.'}</>
+          )}{' '}
+          Startest du jetzt, wird simuliert.
+        </div>
+        <button
+          disabled={busy}
+          onClick={() => act(bridge.state === 'paused' ? 'resume' : 'rediscover')}
+          className="rounded-lg border border-amber-400/30 px-3 py-1.5 text-xs font-semibold text-amber-100 disabled:opacity-50"
+        >
+          {bridge.state === 'paused' ? 'Fortsetzen' : 'Neu suchen'}
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="mt-4 rounded-xl border border-line bg-panel-2/60 p-3 text-sm text-slate-400">
+      Keine Bridge für das {device} online – das Training wird simuliert.
+    </div>
+  )
+}
+
+function PreStart({ kind, workout }: { kind: DeviceKind; workout: Workout }) {
   const start = useLive((s) => s.start)
   const control = usePrefs((s) => s.control)
+  const bridge = useDevices((s) => bridgeFor(kind, s.bridges))
+  const reading = useDevices((s) => s.live[kind])
+  const [, setNow] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 2000) // Frische der Werte neu prüfen
+    return () => clearInterval(t)
+  }, [])
+  const ready = !!bridge && bridge.state === 'connected' && !!reading && Date.now() - reading.received < 4000
+  const locked = ready && !bridge?.control
   const theme = THEME[kind]
   const multi = (workout.partsTotal ?? 1) > 1
   return (
@@ -338,17 +420,15 @@ function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
       )}
 
       {kind === 'pm5' && <DamperHint workout={workout} />}
-      {kind === 'myrun' && <ControlChoice />}
+      {kind === 'myrun' && <ControlChoice locked={locked} />}
       {kind === 'myrun' && <VideoPicker />}
 
-      <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/90">
-        Bridge <b>{dev.status.bridge}</b> ist noch nicht verbunden – das Training wird simuliert.
-      </div>
+      <DeviceState kind={kind} bridge={bridge} ready={ready} />
 
       <button
         onClick={() => {
           unlockAudio()
-          start(kind, workout, { control })
+          start(kind, workout, { control: locked ? 'off' : control })
         }}
         className={clsx(
           'mt-6 flex w-full items-center justify-center gap-3 rounded-2xl py-5 text-xl font-bold shadow-lg transition active:scale-[0.99]',

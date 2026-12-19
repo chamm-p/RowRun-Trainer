@@ -31,3 +31,36 @@ services:
         ffmpeg -y -loglevel error -f lavfi -i testsrc2=duration=60:size=960x540:rate=25
         -c:v libx264 -pix_fmt yuv420p -movflags +faststart "/out/Strecken/Hügelstrecke_8,5kmh.mp4" &&
         echo fertig
+
+  # Zwei simulierte Bridges (ohne Bluetooth): die ganze Kette Bridge → MQTT → Backend → App testen.
+  #   docker compose -f docker-compose.yml -f docker-compose.test.yml --profile test up -d bridge-sim-rower bridge-sim-runner
+  bridge-sim-rower: &bridge-sim
+    image: python:3.12-slim
+    profiles: ["test"]
+    working_dir: /bridge
+    environment:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    command:
+      - sh
+      - -c
+      - >
+        pip install -q aiomqtt PyYAML &&
+        printf 'server: mosquitto\ndevice: pm5\nname: sim-rower\nsimulate: true\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
+        awk '$$1=="bridge"{print $$2}' /mqtt-auth/credentials > /mqtt-auth-bridge &&
+        python -m zulu_bridge --config /tmp/config.yaml
+    volumes:
+      - ./bridge:/bridge:ro
+      - mqtt_auth:/mqtt-auth:ro
+    depends_on:
+      - mosquitto
+
+  bridge-sim-runner:
+    <<: *bridge-sim
+    command:
+      - sh
+      - -c
+      - >
+        pip install -q aiomqtt PyYAML &&
+        printf 'server: mosquitto\ndevice: myrun\nname: sim-runner\nsimulate: true\nmax_speed_kmh: 18\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
+        awk '$$1=="bridge"{print $$2}' /mqtt-auth/credentials > /mqtt-auth-bridge &&
+        python -m zulu_bridge --config /tmp/config.yaml

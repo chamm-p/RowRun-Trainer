@@ -9,7 +9,8 @@
 //   - Steuerung ist aus, bis sie für ein Training eingeschaltet wird
 //
 // Solange keine Bridge verbunden ist, folgt der Simulator den Befehlen. Mit Bridge gehen die
-// Befehle als `set_speed` über das Backend an `zulu/<bridge>/cmd` (MQTT); dieser Teil fehlt noch.
+// Befehle über POST /api/devices/myrun/cmd an `zulu/<bridge>/cmd` (MQTT). Die Bridge begrenzt
+// Tempo und Rampe ein zweites Mal (bridge/zulu_bridge/devices/control.py).
 
 export const SPEED_MIN = 0.8
 export const SPEED_MAX = 20
@@ -31,6 +32,7 @@ export interface Control {
   mode: ControlMode
   target: BeltTarget | null // was am Band eingestellt ist bzw. gerade angefahren wird
   pending: (BeltTarget & { at: number }) | null // angekündigte Änderung (Automatik), at = Trainingszeit
+  error?: string | null // letzter Befehl an die Bridge fehlgeschlagen
 }
 
 export const CONTROL_OFF: Control = { mode: 'off', target: null, pending: null }
@@ -57,10 +59,7 @@ export type TreadmillCommand =
   | { type: 'set'; speed: number; incline: number }
   | { type: 'stop' }
 
-/**
- * Befehl ans Laufband. Ohne Bridge nur protokolliert, der Simulator liest das Ziel direkt
- * aus dem Store. Später: POST /api/devices/myrun/cmd → MQTT.
- */
+/** Protokolliert Befehle ans Laufband (Entwicklung). Gesendet wird im Live-Store. */
 export function sendTreadmill(cmd: TreadmillCommand): void {
   if (import.meta.env.DEV) console.debug('[myrun]', cmd)
 }

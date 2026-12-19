@@ -10,6 +10,7 @@ export interface Profile {
   weight_kg: number | null
   sex: 'm' | 'w' | null
   max_speed_kmh: number
+  hr_sensor: { mode: 'off' | 'any' | 'paired'; name: string | null; address: string | null }
   complete: boolean
   capacity_row: number | null
   capacity_run: number | null

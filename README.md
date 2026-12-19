@@ -15,6 +15,7 @@ Geprüft wird, ob alle drei Bluetooth-Wege funktionieren: PM5, MyRun und Puls (G
 | [tools/zulu_probe.py](tools/zulu_probe.py) | Testskript: Geräte scannen, Services auflisten, Live-Daten von PM5, Laufband (FTMS) und Pulssensor anzeigen und aufzeichnen |
 | [docs/phase0-pi-setup.md](docs/phase0-pi-setup.md) | Pi einrichten und Testablauf Schritt für Schritt |
 | [docs/phase0-ergebnisse.md](docs/phase0-ergebnisse.md) | Vorlage für die Testergebnisse |
+| [docs/bridge-einrichten.md](docs/bridge-einrichten.md) | Bridge-Dienst auf den Pis installieren, Pulssensor koppeln |
 
 ## Web-App starten
 

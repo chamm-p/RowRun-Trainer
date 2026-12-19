@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Hand, Minus, Mountain, Plus, Square, Wand2 } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useLive, type DeviceLive } from '../live/store'
+import { bridgeFor, useDevices } from '../live/devices'
 import { INCLINE_STEP, SPEED_STEP, type ControlMode } from '../live/treadmill'
 import { fmtSpeed } from '../lib/format'
 import { useProfile } from '../store/profile'
@@ -131,6 +132,8 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
   const speed = c.target?.speed ?? dev.current?.speed_kmh ?? 0
   const incline = c.target?.incline ?? dev.current?.incline_pct ?? 0
   const disabled = dev.phase === 'finished' || dev.phase === 'idle'
+  const bridge = useDevices((s) => bridgeFor('myrun', s.bridges))
+  const canControl = dev.status.simulated || !!bridge?.control
 
   const btn = compact
     ? 'flex h-14 w-14 items-center justify-center rounded-2xl bg-white/15 text-white backdrop-blur active:bg-white/30'
@@ -176,11 +179,30 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
     </div>
   )
 
+  const error = c.error ? (
+    <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+      Laufband reagiert nicht: {c.error}
+    </div>
+  ) : null
+
+  if (!canControl) {
+    if (compact) return null
+    return (
+      <div className="rounded-3xl border border-line bg-panel/80 p-4 text-sm text-slate-400">
+        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Laufband steuern</div>
+        Dieses Laufband lässt sich über die Bridge nicht steuern. Tempo und Steigung stellst du am Gerät ein.
+      </div>
+    )
+  }
+
   if (compact) {
     return (
-      <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
-        {speedRow}
-        {inclineRow}
+      <div className="flex flex-col items-center gap-3">
+        {error}
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
+          {speedRow}
+          {inclineRow}
+        </div>
       </div>
     )
   }
@@ -202,7 +224,8 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
       </div>
       {c.mode !== 'off' && (
         <>
-          <div className="mt-3">
+          <div className="mt-3 space-y-2">
+            {error}
             <PendingBanner dev={dev} />
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-4">

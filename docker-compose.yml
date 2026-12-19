@@ -30,13 +30,28 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql+asyncpg://rowrun:${POSTGRES_PASSWORD:-rowrun-local}@db:5432/rowrun
+      MQTT_HOST: mosquitto
     # Entwicklung: Code einbinden und bei Änderungen neu laden.
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     volumes:
       - ./backend/app:/app/app
+      - mqtt_auth:/mqtt-auth   # Zugangsdaten für den Broker (schreibt das Backend)
     depends_on:
       db:
         condition: service_healthy
+
+  # MQTT-Broker für die Bridges auf den Pis. Port 1883 ist im Heimnetz erreichbar,
+  # Zugang nur mit Passwort (steht für Admins unter Einstellungen → Geräte).
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mosquitto/config/start.sh"]
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    volumes:
+      - ./mosquitto:/mosquitto/config:ro
+      - mosquitto_data:/mosquitto/data
+      - mqtt_auth:/mqtt-auth:ro
 
   frontend:
     image: node:22-alpine
@@ -57,3 +72,5 @@ services:
 volumes:
   pgdata:
   frontend_node_modules:
+  mosquitto_data:
+  mqtt_auth:

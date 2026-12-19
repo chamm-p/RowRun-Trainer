@@ -54,21 +54,30 @@ Geräteadressen lange UUIDs statt MAC-Adressen; sie gelten nur für diesen Mac.
    ```bash
    bluetoothctl show
    ```
+   Steht dort `Powered: no` und `PowerState: off-blocked`, ist Bluetooth per rfkill gesperrt (bei Raspberry Pi OS häufig). Entsperren und einschalten, danach erneut prüfen:
+   ```bash
+   sudo rfkill unblock bluetooth
+   ```
+   ```bash
+   bluetoothctl power on
+   ```
+   Die Freigabe bleibt über Neustarts erhalten.
 
 ## 2. Testskript auf den Pi bringen
 
-Solange es noch kein Git-Repository gibt, die Dateien vom Mac kopieren
-(im Ordner `zulu-training` ausführen):
+Das Repository ist öffentlich, der Pi holt es direkt von GitHub. Auf dem Pi:
 
 ```bash
-scp -r tools zulu@zulu-rower.local:~/zulu-tools
+git clone https://github.com/chamm-p/RowRun-Trainer.git ~/rowrun
 ```
-
-Auf dem Pi:
-
+```bash
+ln -s ~/rowrun/tools ~/zulu-tools
+```
 ```bash
 cd ~/zulu-tools && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
+
+Später reicht `git -C ~/rowrun pull`, um neue Versionen zu holen.
 ```bash
 .venv/bin/python zulu_probe.py selftest
 ```

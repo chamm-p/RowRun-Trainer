@@ -1,0 +1,15 @@
+# zulu-bridge – Konfiguration. Kopieren nach ~/.zulu-bridge/config.yaml (macht install.sh).
+
+# Adresse des Macs mit dem Docker-Stack, optional mit :Port (Standard 1883)
+server: mein-mac.local
+
+# Gerät an diesem Pi: pm5 (Concept2 Ruderergometer) oder myrun (Laufband)
+device: pm5
+
+# Bridge-Passwort: steht in der Web-App unter Einstellungen → Geräte (nur für Admins sichtbar)
+password: ""
+
+# Optional
+# name: zulu-rower        # Standard: Hostname des Pi
+# max_speed_kmh: 16       # Laufband: Obergrenze dieser Bridge, zusätzlich zur Grenze im Profil
+# simulate: false         # true = ohne Bluetooth, simulierte Werte (zum Testen)

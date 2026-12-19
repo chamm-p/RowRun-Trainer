@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Richtet zulu-bridge auf einem Raspberry Pi ein (venv, config.yaml, systemd-Dienst).
+#
+#   ~/rowrun/bridge/install.sh pm5 mein-mac.local
+#   ~/rowrun/bridge/install.sh myrun mein-mac.local
+#
+# Das Bridge-Passwort wird abgefragt (steht in der Web-App unter Einstellungen → Geräte).
+# Erneut ausführen ist harmlos: Pakete werden aktualisiert, eine vorhandene config.yaml bleibt.
+set -euo pipefail
+
+DEVICE="${1:-}"
+SERVER="${2:-}"
+if [[ "$DEVICE" != "pm5" && "$DEVICE" != "myrun" ]] || [[ -z "$SERVER" ]]; then
+  echo "Aufruf: $0 pm5|myrun <mac-adresse, z. B. mein-mac.local>" >&2
+  exit 1
+fi
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+STATE="$HOME/.zulu-bridge"
+mkdir -p "$STATE"
+
+echo "▶ Pakete"
+sudo apt-get install -y python3-venv bluez >/dev/null
+sudo usermod -aG bluetooth "$USER"
+# Raspberry Pi OS startet Bluetooth oft gesperrt (PowerState: off-blocked)
+sudo rfkill unblock bluetooth
+sudo systemctl enable --now bluetooth >/dev/null
+bluetoothctl power on >/dev/null || true
+
+echo "▶ Python-Umgebung"
+[[ -d "$STATE/venv" ]] || python3 -m venv "$STATE/venv"
+"$STATE/venv/bin/pip" install -q --upgrade pip
+"$STATE/venv/bin/pip" install -q -r "$REPO/bridge/requirements.txt"
+
+if [[ -f "$STATE/config.yaml" ]]; then
+  echo "▶ config.yaml ist schon da, bleibt unverändert ($STATE/config.yaml)"
+else
+  read -r -s -p "Bridge-Passwort (aus der Web-App): " PASSWORD
+  echo
+  umask 077
+  cat > "$STATE/config.yaml" <<EOF
+server: $SERVER
+device: $DEVICE
+password: "$PASSWORD"
+EOF
+  echo "▶ config.yaml geschrieben"
+fi
+
+echo "▶ Dienst"
+sed -e "s|__USER__|$USER|g" -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$REPO|g" \
+  "$REPO/bridge/systemd/zulu-bridge.service" | sudo tee /etc/systemd/system/zulu-bridge.service >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable zulu-bridge >/dev/null
+sudo systemctl restart zulu-bridge
+
+echo "✅ Fertig. Protokoll ansehen mit:  journalctl -u zulu-bridge -f"
