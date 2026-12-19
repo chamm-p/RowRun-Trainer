@@ -57,3 +57,8 @@ def decode_token(token: str, kind: str) -> dict | None:
     except JWTError:
         return None
     return payload if payload.get("type") == kind else None
+
+
+def create_media_token(user_id: str) -> str:
+    """Kurzlebiges Token für Video-Streams: <video> kann keinen Authorization-Header senden."""
+    return _encode({"sub": user_id}, "media", timedelta(hours=12))

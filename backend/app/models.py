@@ -47,6 +47,9 @@ class Profile(Base):
     birth_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resting_hr: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_hr: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eigener Wert statt Schätzung
+    weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)  # für die Kalorienschätzung
+    sex: Mapped[str | None] = mapped_column(String(1), nullable=True)  # m | w – nur für die Kalorienformel
+    max_speed_kmh: Mapped[float] = mapped_column(Float, default=16.0)  # Obergrenze für die Laufbandsteuerung
     # Leistung bei ca. 70 % Herzfrequenzreserve: Rudern in Watt, Laufen in km/h (flach gerechnet)
     capacity_row: Mapped[float | None] = mapped_column(Float, nullable=True)
     capacity_run: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -135,18 +138,23 @@ class PlanSession(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class Video(Base):
-    """YouTube-Video als Kulisse fürs Training (meist Laufstrecken aus Läuferperspektive)."""
+class VideoMeta(Base):
+    """Angaben zu einem Video auf der NAS, gemeinsam für alle Nutzer (Schlüssel: relativer Pfad)."""
 
-    __tablename__ = "videos"
+    __tablename__ = "video_meta"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    youtube_id: Mapped[str] = mapped_column(String(32))
-    title: Mapped[str] = mapped_column(String(200))
-    kind: Mapped[str] = mapped_column(String(8), default="myrun")  # pm5 | myrun
-    # Tempo, mit dem das Video aufgenommen wurde – bei diesem Tempo läuft es in Normalgeschwindigkeit
+    path: Mapped[str] = mapped_column(String(500), primary_key=True)
+    # Tempo, mit dem das Video aufgenommen wurde – dabei läuft es in Originalgeschwindigkeit
     base_speed_kmh: Mapped[float] = mapped_column(Float, default=10.0)
-    position_s: Mapped[float] = mapped_column(Float, default=0.0)  # dort geht es beim nächsten Mal weiter
     duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VideoProgress(Base):
+    """Wo jemand in einem Video zuletzt war – dort geht es beim nächsten Lauf weiter."""
+
+    __tablename__ = "video_progress"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    path: Mapped[str] = mapped_column(String(500), primary_key=True)
+    position_s: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

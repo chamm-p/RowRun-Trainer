@@ -1,0 +1,33 @@
+# Nur zum Testen: eine kleine Samba-Freigabe als Ersatz für die NAS, mit erzeugten Testvideos.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm testvideos
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d nas-test
+#
+# In der Web-App unter Einstellungen → Laufvideos: NAS „nas-test“, Freigabe „videos“,
+# Benutzer „rowrun“, Passwort „rowrun-test“.
+
+services:
+  nas-test:
+    image: ghcr.io/servercontainers/samba:latest
+    profiles: ["test"]
+    environment:
+      ACCOUNT_rowrun: rowrun-test
+      UID_rowrun: "1000"
+      SAMBA_VOLUME_CONFIG_videos: "[videos]; path=/shares/videos; valid users = rowrun; guest ok = no; read only = yes; browseable = yes"
+    volumes:
+      - ./test-videos:/shares/videos:ro
+
+  testvideos:
+    image: linuxserver/ffmpeg:latest
+    profiles: ["test"]
+    volumes:
+      - ./test-videos:/out
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mkdir -p /out/Strecken &&
+        ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=90:size=960x540:rate=25
+        -c:v libx264 -pix_fmt yuv420p -movflags +faststart "/out/Testlauf Park 10kmh.mp4" &&
+        ffmpeg -y -loglevel error -f lavfi -i testsrc2=duration=60:size=960x540:rate=25
+        -c:v libx264 -pix_fmt yuv420p -movflags +faststart "/out/Strecken/Hügelstrecke_8,5kmh.mp4" &&
+        echo fertig

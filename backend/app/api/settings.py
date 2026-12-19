@@ -4,11 +4,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import oidc
+from app import oidc, video_source
 from app.db import get_db
 from app.deps import require_admin
 from app.models import User
-from app.settings_store import get_local_lan_only, get_oidc, get_public_base_url, redirect_uri, set_value
+from app.settings_store import (
+    get_local_lan_only,
+    get_oidc,
+    get_public_base_url,
+    get_video_source,
+    redirect_uri,
+    set_value,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -105,3 +112,75 @@ async def test_oidc(req: TestIn, _: User = Depends(require_admin)):
         "authorization_endpoint": doc["authorization_endpoint"],
         "end_session_endpoint": doc.get("end_session_endpoint"),
     }
+
+
+# ───────────────────────────── Laufvideos (NAS) ─────────────────────────────
+
+
+class VideoSourceIn(BaseModel):
+    server: str = ""
+    share: str = ""
+    folder: str = ""
+    username: str = ""
+    password: str | None = None  # None = unverändert lassen, "" = löschen
+    port: int = 445
+
+
+def _video_out(cfg: dict) -> dict:
+    return {
+        "server": cfg["server"],
+        "share": cfg["share"],
+        "folder": cfg["folder"],
+        "username": cfg["username"],
+        "password_set": bool(cfg.get("password")),
+        "port": cfg["port"],
+    }
+
+
+def _clean_source(req: VideoSourceIn, current: dict) -> dict:
+    server = req.server.strip()
+    share = req.share.strip().strip("/\\")
+    # „smb://nas/freigabe/ordner“ oder „\\nas\freigabe\ordner“ in das Server-Feld kopiert? Zerlegen.
+    raw = server.replace("\\", "/")
+    if raw.lower().startswith("smb://") or raw.startswith("//"):
+        parts = [p for p in raw.split("://", 1)[-1].split("/") if p]
+        server = parts[0] if parts else ""
+        if len(parts) > 1 and not share:
+            share = parts[1]
+        if len(parts) > 2 and not req.folder.strip():
+            req.folder = "/".join(parts[2:])
+    folder = "/".join(p for p in req.folder.replace("\\", "/").split("/") if p and p not in (".", ".."))
+    if not 1 <= req.port <= 65535:
+        raise HTTPException(status_code=422, detail="Ungültiger Port")
+    new = {**current, "server": server, "share": share, "folder": folder, "username": req.username.strip(), "port": req.port}
+    if req.password is not None:
+        new["password"] = req.password
+    return new
+
+
+@router.get("/videos")
+async def get_video_settings(db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    return _video_out(await get_video_source(db))
+
+
+@router.put("/videos")
+async def put_video_settings(req: VideoSourceIn, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    new = _clean_source(req, await get_video_source(db))
+    await set_value(db, "video_source", new)
+    await db.flush()
+    video_source.reset_sessions()
+    return _video_out(new)
+
+
+@router.post("/videos/test")
+async def test_video_settings(req: VideoSourceIn, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    """Verbindet sich mit den eingegebenen (noch nicht gespeicherten) Angaben und zählt die Videos."""
+    cfg = _clean_source(req, await get_video_source(db))
+    if not video_source.configured(cfg):
+        return {"ok": False, "error": "Bitte NAS und Freigabe angeben."}
+    video_source.reset_sessions()
+    try:
+        files = await video_source.list_videos(cfg)
+    except video_source.VideoSourceError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "count": len(files), "examples": [f.name for f in files[:5]]}

@@ -9,6 +9,7 @@ export type Goal =
   | { type: 'distance_time'; kind: DeviceKind; distance_m: number; time_s: number; label?: string }
   | { type: 'duration'; kind: DeviceKind; minutes: number; label?: string }
   | { type: 'level'; kind: DeviceKind; level: number; label?: string }
+  | { type: 'weight_loss'; kind: DeviceKind; label?: string }
 
 export interface PlanPart {
   kind: DeviceKind
@@ -17,6 +18,7 @@ export interface PlanPart {
   intensity: Intensity
   steps: Step[]
   damper?: number
+  hr_max?: number
 }
 
 export interface PlanSession {
@@ -50,7 +52,17 @@ export interface Plan {
   weeks: number
   current_week: number
   log: PlanLogEntry[]
-  goal_status: { kind: DeviceKind; level: number | null; predicted_s?: number; goal_s?: number; needed_level?: number }
+  goal_status: {
+    kind: DeviceKind
+    level: number | null
+    predicted_s?: number
+    goal_s?: number
+    needed_level?: number
+    kcal_total?: number
+    kcal_week?: number
+    hr_ceiling?: number
+    avg_hr_week?: number | null
+  }
   next_session_id: string | null
   sessions: PlanSession[]
 }
@@ -85,8 +97,27 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   interval: 'Intervalle',
   goal: 'Zieltest',
   test: 'Einschätzungstest',
+  hill: 'Hügelintervalle',
+  tempo: 'Tempo',
+  calm: 'Ruhige Ausdauer',
+  calm_long: 'Längere ruhige Einheit',
+  incline: 'Steigungslauf',
 }
 
 export function nextSession(plan: Plan | null): PlanSession | undefined {
   return plan?.sessions.find((s) => s.id === plan.next_session_id)
+}
+
+/** Früherer Plan (beendet oder abgeschlossen) für die Übersicht. */
+export interface PastPlan {
+  id: string
+  plan_type: PlanType
+  goal: Goal
+  start_date: string
+  target_date: string
+  days_per_week: number
+  status: 'done' | 'cancelled'
+  sessions_total: number
+  sessions_done: number
+  can_resume: boolean
 }

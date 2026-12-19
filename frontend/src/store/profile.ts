@@ -7,6 +7,9 @@ export interface Profile {
   max_hr: number | null
   max_hr_effective: number
   resting_hr_effective: number
+  weight_kg: number | null
+  sex: 'm' | 'w' | null
+  max_speed_kmh: number
   complete: boolean
   capacity_row: number | null
   capacity_run: number | null
@@ -17,7 +20,7 @@ export interface Profile {
 interface ProfileStore {
   profile: Profile | null
   load: () => Promise<void>
-  save: (p: Pick<Profile, 'birth_year' | 'resting_hr' | 'max_hr'>) => Promise<void>
+  save: (p: Pick<Profile, 'birth_year' | 'resting_hr' | 'max_hr' | 'weight_kg' | 'sex' | 'max_speed_kmh'>) => Promise<void>
 }
 
 export const useProfile = create<ProfileStore>((set) => ({

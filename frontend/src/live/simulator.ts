@@ -3,6 +3,8 @@
 // inklusive Puls, der der Belastung verzögert folgt.
 
 import { pctAt, plannedDistanceAdj, scaleStep, stepAt, type Adjust, type Workout } from '../data/workouts'
+import { kcalPerSecond, type Body } from './calories'
+import { RAMP_KMH_PER_S, type BeltTarget } from './treadmill'
 import type { DeviceKind, LiveSample } from './types'
 
 export interface SimState {
@@ -22,7 +24,19 @@ export function createSim(): SimState {
 
 const noise = (a: number) => (Math.random() * 2 - 1) * a
 
-export function stepSim(kind: DeviceKind, w: Workout, s: SimState, dt: number, adj: Adjust[] = []): LiveSample {
+export interface SimOptions {
+  belt?: BeltTarget | null // Laufbandsteuerung aktiv: das Band fährt diese Werte an
+  body?: Body | null
+}
+
+export function stepSim(
+  kind: DeviceKind,
+  w: Workout,
+  s: SimState,
+  dt: number,
+  adj: Adjust[] = [],
+  opts: SimOptions = {},
+): LiveSample {
   s.t += dt
   const step = scaleStep(kind, stepAt(w, s.t).step, pctAt(adj, s.t))
   s.drift = s.drift * 0.985 + noise(0.003)
@@ -39,7 +53,7 @@ export function stepSim(kind: DeviceKind, w: Workout, s: SimState, dt: number, a
     const watts = 2.8 / Math.pow(pace / 500, 3)
     const hrTarget = 92 + 95 * Math.min(1, watts / 330)
     s.hr = Math.min(198, s.hr + ((hrTarget - s.hr) * dt) / 22 + noise(0.5))
-    s.calories += ((4 * watts + 300) / 3600) * dt
+    s.calories += kcalPerSecond(kind, opts.body ?? null, s.hr, { watts }) * dt
     return {
       t: s.t,
       distance_m: s.distance,
@@ -52,16 +66,20 @@ export function stepSim(kind: DeviceKind, w: Workout, s: SimState, dt: number, a
   }
 
   // Laufband: Die eingestellte Geschwindigkeit liegt je nach Tagesform etwas über oder unter dem Plan.
-  const setSpeed = Math.round((step.speed_kmh ?? 9.5) * s.form * (1 + push) * 10) / 10
+  // Mit Steuerung fährt das Band die Vorgabe der App an; sonst stellt der (simulierte) Läufer selbst ein.
+  const setSpeed = opts.belt
+    ? opts.belt.speed
+    : Math.round((step.speed_kmh ?? 9.5) * s.form * (1 + push) * 10) / 10
+  const setIncline = opts.belt ? opts.belt.incline : (step.incline_pct ?? 0)
   const diff = setSpeed - s.speed
-  s.speed += Math.sign(diff) * Math.min(Math.abs(diff), 1.2 * dt) // Band beschleunigt ca. 1,2 km/h pro s
-  const incDiff = (step.incline_pct ?? 0) - s.incline
+  s.speed += Math.sign(diff) * Math.min(Math.abs(diff), RAMP_KMH_PER_S * dt) // höchstens 1 km/h pro s
+  const incDiff = setIncline - s.incline
   s.incline += Math.sign(incDiff) * Math.min(Math.abs(incDiff), 0.5 * dt) // ca. 0,5 % pro s
   s.distance += (s.speed / 3.6) * dt
   const effort = s.speed * (1 + 0.045 * s.incline)
   const hrTarget = 82 + Math.max(0, effort - 5) * 10.5
   s.hr = Math.min(198, s.hr + ((hrTarget - s.hr) * dt) / 25 + noise(0.5))
-  s.calories += 0.075 * (s.speed / 3.6) * (1 + 0.045 * s.incline) * dt // ca. 75 kcal pro km
+  s.calories += kcalPerSecond(kind, opts.body ?? null, s.hr, { speed_kmh: s.speed, incline_pct: s.incline }) * dt
   return {
     t: s.t,
     distance_m: s.distance,

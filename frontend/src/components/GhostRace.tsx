@@ -4,10 +4,31 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { DeviceKind } from '../live/types'
 import { THEME } from '../lib/theme'
 
-// Szene: 400 × 130 Einheiten. Du bist bei ME_X, der Plan-Gegner liegt um den Abstand versetzt.
+// Szene: 400 × 130 Einheiten. Du stehst bei meX, der Plan-Gegner liegt um den Abstand versetzt.
+// Ist der Abstand groß, zoomt die Bahn stufenweise heraus (bis ca. 1 km), damit beide im Bild bleiben.
 const W = 400
-const ME_X = 170
-const PX_PER_M = 3.2 // ≈ 60 m hinter und 70 m vor dir sichtbar
+const ZOOMS = [3.2, 1.6, 0.8, 0.4, 0.2] // Pixel pro Meter; 3,2 ≈ 60 m hinter und 70 m vor dir
+const EDGE = 26
+
+interface View {
+  meX: number
+  scale: number
+}
+
+/** Wo stehst du, wie weit ist herausgezoomt? */
+function viewFor(gap: number): View {
+  const meX = Math.abs(gap) < 15 ? 190 : gap > 0 ? 250 : 150 // mehr Platz auf der Seite des Gegners
+  const room = gap > 0 ? meX - EDGE : W - EDGE - meX
+  const scale = ZOOMS.find((z) => Math.abs(gap) * z <= room) ?? ZOOMS[ZOOMS.length - 1]
+  return { meX, scale }
+}
+
+/** Abstand der Bahnmarkierungen passend zum Zoom (mindestens min Pixel). */
+function markStep(scale: number, min: number): number {
+  return [10, 25, 50, 100, 250, 500, 1000].find((s) => s * scale >= min) ?? 1000
+}
+
+const meterLabel = (m: number) => (m >= 1000 && m % 1000 === 0 ? `${m / 1000} km` : `${m} m`)
 const LANE_PLAN = 52
 const LANE_ME = 104
 const GHOST = '#94a3b8'
@@ -28,7 +49,7 @@ interface Props {
   paused?: boolean
 }
 
-const xFor = (m: number, distance: number) => ME_X + (m - distance) * PX_PER_M
+const xFor = (m: number, distance: number, v: View) => v.meX + (m - distance) * v.scale
 
 // ───────────────────────────── Figuren ─────────────────────────────
 
@@ -102,10 +123,13 @@ function Runner({ color, period, paused, ghost }: { color: string; period: numbe
 
 // ───────────────────────────── Umgebung ─────────────────────────────
 
-function Water({ distance }: { distance: number }) {
-  // Bojenleinen alle 10 m, größere Marken mit Beschriftung alle 100 m.
-  const first = Math.floor((distance - 60) / 10) * 10
-  const buoys = Array.from({ length: 16 }, (_, i) => first + i * 10).filter((m) => m >= 0)
+function Water({ distance, view }: { distance: number; view: View }) {
+  // Bojenleinen (ohne Zoom alle 10 m), größere Marken mit Beschriftung
+  const step = markStep(view.scale, 24)
+  const label = Math.max(100, step * 4)
+  const first = Math.floor((distance - view.meX / view.scale) / step) * step
+  const count = Math.ceil(W / (step * view.scale)) + 2
+  const buoys = Array.from({ length: count }, (_, i) => first + i * step).filter((m) => m >= 0)
   return (
     <>
       <rect width={W} height={130} fill="url(#water)" />
@@ -114,36 +138,39 @@ function Water({ distance }: { distance: number }) {
           {buoys.map((m) => (
             <circle
               key={m}
-              cx={xFor(m, distance)}
+              cx={xFor(m, distance, view)}
               cy={y}
-              r={m % 100 === 0 ? 2.6 : 1.5}
-              fill={m % 100 === 0 ? '#fbbf24' : 'rgba(255,255,255,0.35)'}
+              r={m % label === 0 ? 2.6 : 1.5}
+              fill={m % label === 0 ? '#fbbf24' : 'rgba(255,255,255,0.35)'}
               style={{ transition: 'cx 1s linear' }}
             />
           ))}
         </g>
       ))}
       {buoys
-        .filter((m) => m % 100 === 0)
+        .filter((m) => m % label === 0)
         .map((m) => (
           <text
             key={`t${m}`}
-            x={xFor(m, distance)}
+            x={xFor(m, distance, view)}
             y={20}
             textAnchor="middle"
             className="fill-amber-200/70 text-[8px] font-semibold"
             style={{ transition: 'x 1s linear' }}
           >
-            {m} m
+            {meterLabel(m)}
           </text>
         ))}
     </>
   )
 }
 
-function Track({ distance }: { distance: number }) {
-  const first = Math.floor((distance - 60) / 25) * 25
-  const marks = Array.from({ length: 7 }, (_, i) => first + i * 25).filter((m) => m >= 0)
+function Track({ distance, view }: { distance: number; view: View }) {
+  const step = markStep(view.scale, 60)
+  const label = Math.max(100, step * 2)
+  const first = Math.floor((distance - view.meX / view.scale) / step) * step
+  const count = Math.ceil(W / (step * view.scale)) + 2
+  const marks = Array.from({ length: count }, (_, i) => first + i * step).filter((m) => m >= 0)
   return (
     <>
       <rect width={W} height={130} fill="#3b1d14" />
@@ -152,11 +179,11 @@ function Track({ distance }: { distance: number }) {
         <line key={y} x1={0} x2={W} y1={y} y2={y} stroke="rgba(255,255,255,0.55)" strokeWidth={1.2} />
       ))}
       {marks.map((m) => (
-        <g key={m} style={{ transform: `translateX(${xFor(m, distance)}px)`, transition: 'transform 1s linear' }}>
-          <line x1={0} x2={0} y1={18} y2={118} stroke="rgba(255,255,255,0.12)" strokeWidth={m % 100 === 0 ? 2 : 1} />
-          {m % 100 === 0 && (
+        <g key={m} style={{ transform: `translateX(${xFor(m, distance, view)}px)`, transition: 'transform 1s linear' }}>
+          <line x1={0} x2={0} y1={18} y2={118} stroke="rgba(255,255,255,0.12)" strokeWidth={m % label === 0 ? 2 : 1} />
+          {m % label === 0 && (
             <text x={0} y={13} textAnchor="middle" className="fill-orange-100/70 text-[8px] font-semibold">
-              {m} m
+              {meterLabel(m)}
             </text>
           )}
         </g>
@@ -213,10 +240,12 @@ export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused 
   const period = row ? 60 / Math.max(14, spm ?? 20) : 120 / Math.min(185, 140 + (speed ?? 8) * 3.2)
   const planPeriod = row ? 60 / Math.max(14, spm ?? 20) : period
 
-  const rawGhostX = ME_X - gap * PX_PER_M
-  const ghostOut = rawGhostX < 18 ? 'left' : rawGhostX > W - 18 ? 'right' : null
-  const ghostX = Math.max(18, Math.min(W - 18, rawGhostX))
-  const finishX = finish ? xFor(finish, distance) : null
+  const view = viewFor(gap)
+  const rawGhostX = view.meX - gap * view.scale
+  const ghostOut = rawGhostX < EDGE - 8 ? 'left' : rawGhostX > W - EDGE + 8 ? 'right' : null
+  const ghostX = Math.max(EDGE, Math.min(W - EDGE, rawGhostX))
+  const finishX = finish ? xFor(finish, distance, view) : null
+  const zoomed = view.scale < ZOOMS[0]
 
   const Figure = row ? Boat : Runner
 
@@ -247,7 +276,7 @@ export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused 
             </linearGradient>
           </defs>
 
-          {row ? <Water distance={distance} /> : <Track distance={distance} />}
+          {row ? <Water distance={distance} view={view} /> : <Track distance={distance} view={view} />}
           {row && (
             <g className="water-waves" style={{ animationPlayState: moving ? 'running' : 'paused' }}>
               {Array.from({ length: 14 }, (_, i) => (
@@ -265,18 +294,31 @@ export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused 
             </text>
           </g>
           {ghostOut && (
-            <g transform={`translate(${ghostOut === 'left' ? 10 : W - 10}, ${LANE_PLAN})`}>
+            <g transform={`translate(${ghostOut === 'left' ? 8 : W - 8}, ${LANE_PLAN - 4})`}>
               <path d={ghostOut === 'left' ? 'M6 -6 L-2 0 L6 6' : 'M-6 -6 L2 0 L-6 6'} stroke={GHOST} strokeWidth={2} fill="none" />
+              <text
+                x={ghostOut === 'left' ? 10 : -10}
+                y={3}
+                textAnchor={ghostOut === 'left' ? 'start' : 'end'}
+                className="fill-slate-200 text-[9px] font-bold"
+              >
+                {Math.round(Math.abs(gap))} m
+              </text>
             </g>
           )}
 
           {/* Du */}
-          <g transform={`translate(${ME_X}, ${LANE_ME + (row ? 10 : 12)})`}>
+          <g style={{ transform: `translate(${view.meX}px, ${LANE_ME + (row ? 10 : 12)}px)`, transition: "transform 1.2s ease-in-out" }}>
             <Figure color={theme.hex} period={period} paused={!moving} />
             <text x={row ? 0 : 12} y={row ? -34 : -30} textAnchor={row ? "middle" : "start"} className="text-[8px] font-bold" fill={theme.hex}>
               Du
             </text>
           </g>
+          {zoomed && (
+            <text x={W - 6} y={126} textAnchor="end" className="fill-white/50 text-[7px] font-semibold">
+              herausgezoomt · ca. {Math.round(W / view.scale / 10) * 10} m im Bild
+            </text>
+          )}
         </svg>
 
         <AnimatePresence>

@@ -61,12 +61,13 @@ export default function HistoryPage() {
         const start = new Date(key)
         const dist = list.reduce((a, s) => a + s.distance_m, 0)
         const time = list.reduce((a, s) => a + s.duration_s, 0)
+        const kcal = list.reduce((a, s) => a + (s.calories ?? 0), 0)
         return (
           <section key={key}>
             <SectionTitle
               action={
                 <span className="text-xs tabular-nums text-slate-500">
-                  {fmtKm(dist, 1)} · {fmtTime(time)}
+                  {fmtKm(dist, 1)} · {fmtTime(time)} · {Math.round(kcal)} kcal
                 </span>
               }
             >

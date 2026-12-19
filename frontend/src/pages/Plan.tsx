@@ -8,6 +8,9 @@ import {
   CircleDashed,
   ClipboardList,
   Flag,
+  Flame,
+  History,
+  RotateCcw,
   Loader2,
   Play,
   SkipForward,
@@ -22,7 +25,7 @@ import { api } from '../auth/api'
 import { Card, Chip, KindBadge, SectionTitle } from '../components/ui'
 import type { DeviceKind } from '../live/types'
 import { predictTime, goalLabel } from '../lib/fitness'
-import { fmtMinutes, fmtTime } from '../lib/format'
+import { fmtMinutes, fmtPace500, fmtSpeed, fmtTime } from '../lib/format'
 import { INTENSITY_STYLE, THEME } from '../lib/theme'
 import {
   CATEGORY_LABEL,
@@ -30,6 +33,7 @@ import {
   nextSession,
   usePlan,
   type Goal,
+  type PastPlan,
   type Plan,
   type PlanSession,
   type PlanType,
@@ -73,6 +77,7 @@ export default function PlanPage() {
       ) : (
         <PlanWizard profile={profile} />
       )}
+      {loaded && <PastPlans hasActive={!!plan} />}
     </div>
   )
 }
@@ -135,25 +140,42 @@ interface Preset {
   hint?: string
 }
 
-/** Zeitziel knapp über der heutigen Prognose, auf runde Werte gebracht (Strecke ≤ 2 km: 5 s, sonst 30 s). */
+/** Zeitziel knapp über der heutigen Prognose, auf runde Werte gebracht (≤ 2 km: 5 s, ≤ 10 km: 30 s, sonst 1 min). */
 function timeGoal(kind: DeviceKind, cap: number | null | undefined, distance: number, factor: number, fallback: number): number {
   if (!cap) return fallback
-  const step = distance <= 2000 ? 5 : 30
+  const step = distance <= 2000 ? 5 : distance <= 10000 ? 30 : 60
   return Math.floor((predictTime(kind, cap, distance) * factor) / step) * step
 }
 
+const WEIGHT_LOSS_HINT = 'ruhiger Puls, keine langen Einheiten, viel Steigung'
+
 function presets(kind: DeviceKind, level: number | null, cap: number | null | undefined): Preset[] {
   const lvlGoal = Math.min(10, Math.round(((level ?? 3) + 1) * 2) / 2)
-  const dt = (distance_m: number, factor: number, fallback: number): Preset => ({
-    goal: { type: 'distance_time', kind, distance_m, time_s: timeGoal(kind, cap, distance_m, factor, fallback) },
+  const dt = (distance_m: number, factor: number, fallback: number, label?: string, hint?: string): Preset => ({
+    goal: { type: 'distance_time', kind, distance_m, time_s: timeGoal(kind, cap, distance_m, factor, fallback), ...(label ? { label } : {}) },
+    hint,
   })
   const common: Preset[] = [
     { goal: { type: 'duration', kind, minutes: 30 } },
     { goal: { type: 'duration', kind, minutes: 60 } },
     { goal: { type: 'level', kind, level: lvlGoal }, hint: 'ein Level besser als heute' },
+    { goal: { type: 'weight_loss', kind }, hint: WEIGHT_LOSS_HINT },
   ]
-  if (kind === 'myrun') return [dt(5000, 0.95, 1800), dt(5000, 0.91, 1500), dt(10000, 0.95, 3600), ...common]
+  if (kind === 'myrun')
+    return [
+      dt(5000, 0.95, 1800, '5 km Wettkampf'),
+      dt(10000, 0.95, 3600, '10 km Wettkampf'),
+      dt(21098, 0.97, 7800, 'Halbmarathon', 'mindestens 10 Wochen einplanen'),
+      dt(42195, 0.98, 16200, 'Marathon', 'mindestens 16 Wochen einplanen'),
+      ...common,
+    ]
   return [dt(2000, 0.95, 540), dt(2000, 0.91, 480), dt(5000, 0.95, 1500), ...common]
+}
+
+/** Empfohlene Mindestdauer in Wochen je Ziel. */
+function minWeeks(goal: Goal | null): number {
+  if (goal?.type !== 'distance_time' || goal.kind !== 'myrun') return 2
+  return goal.distance_m > 30000 ? 16 : goal.distance_m > 15000 ? 10 : 2
 }
 
 const sameGoal = (a: Goal | null, b: Goal) => JSON.stringify(a) === JSON.stringify(b)
@@ -304,6 +326,7 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
                             onClick={() => {
                               setGoal(p.goal)
                               setUseCustom(false)
+                              if (weeks < minWeeks(p.goal)) setTargetDate(addWeeks(minWeeks(p.goal)))
                             }}
                             className={clsx(
                               'rounded-xl border p-3 text-left transition',
@@ -388,10 +411,34 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
               </div>
               <div className="text-sm text-slate-400">{weeks >= 2 ? `${weeks} Wochen` : 'mindestens 2 Wochen'}</div>
             </div>
-            <p className="mt-3 text-sm text-slate-400">
-              Jede Woche: 1 × Intervalle, 1 × lange Einheit{days > 2 ? `, ${days - 2} × ruhiger Ausgleich` : ''}. Jede
-              4. Woche ist zur Erholung leichter.
-            </p>
+            {finalGoal?.type === 'weight_loss' ? (
+              <p className="mt-3 text-sm text-slate-400">
+                Jede Woche: {days - 1} × ruhige Ausdauer bzw. Steigungslauf, 1 × etwas längere ruhige Einheit (höchstens
+                ca. 55 min). Keine harten Intervalle, der Puls bleibt unter ca. 70 % deiner Pulsreserve. Liegt er im Schnitt
+                höher, nimmt der Plan das Tempo zurück.
+                {!profile?.weight_kg && (
+                  <>
+                    {' '}
+                    Trag dein Gewicht unter{' '}
+                    <Link to="/settings" className="underline">
+                      Einstellungen
+                    </Link>{' '}
+                    ein, dann stimmt die Kalorienanzeige besser.
+                  </>
+                )}
+              </p>
+            ) : (
+              <p className="mt-3 text-sm text-slate-400">
+                Jede Woche: 1 × {kinds.includes('myrun') ? 'Intervalle, Tempo- oder Hügellauf' : 'Intervalle'}, 1 × lange
+                Einheit{days > 2 ? `, ${days - 2} × ruhiger Ausgleich` : ''}. Jede 4. Woche ist zur Erholung leichter.
+                Laufband-Einheiten haben Steigung (lange Läufe wellig mit 1–3 %).
+              </p>
+            )}
+            {weeks < minWeeks(finalGoal) && (
+              <p className="mt-2 text-sm text-amber-200">
+                Für dieses Ziel sind mindestens {minWeeks(finalGoal)} Wochen Vorbereitung sinnvoll.
+              </p>
+            )}
           </WizardStep>
 
           <WizardStep n={4} title="Plan erstellen">
@@ -485,6 +532,71 @@ function GoalProgress({ plan }: { plan: Plan }) {
   return null
 }
 
+function KcalRow({ plan }: { plan: Plan }) {
+  const gs = plan.goal_status
+  if (gs.kcal_total == null) return null
+  const wl = plan.goal.type === 'weight_loss'
+  return (
+    <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className="rounded-xl bg-ink/40 p-3">
+        <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <Flame className="h-3.5 w-3.5 text-orange-400" /> Diese Woche
+        </div>
+        <div className="text-2xl font-bold tabular-nums text-white">
+          {Math.round(gs.kcal_week ?? 0)} <span className="text-sm font-medium text-slate-500">kcal</span>
+        </div>
+      </div>
+      <div className="rounded-xl bg-ink/40 p-3">
+        <div className="text-xs text-slate-400">Seit Planbeginn</div>
+        <div className="text-2xl font-bold tabular-nums text-white">
+          {Math.round(gs.kcal_total)} <span className="text-sm font-medium text-slate-500">kcal</span>
+        </div>
+      </div>
+      {wl && gs.hr_ceiling && (
+        <p className="col-span-2 text-xs text-slate-400">
+          Puls-Obergrenze {gs.hr_ceiling}
+          {gs.avg_hr_week != null && (
+            <>
+              {' '}· diese Woche im Schnitt{' '}
+              <span className={gs.avg_hr_week > gs.hr_ceiling ? 'font-semibold text-amber-300' : 'font-semibold text-good'}>
+                {gs.avg_hr_week}
+              </span>
+            </>
+          )}
+          . Ruhig bleiben verbrennt anteilig mehr Fett und hält dich länger durch. Kalorien sind geschätzt (±15–20 %).
+        </p>
+      )}
+    </div>
+  )
+}
+
+function StepList({ ps }: { ps: PlanSession }) {
+  return (
+    <div className="space-y-3 border-t border-line/60 px-3 pb-3 pt-2">
+      {ps.parts.map((p, i) => (
+        <div key={i}>
+          {ps.parts.length > 1 && <div className={clsx('mb-1 text-xs font-semibold', THEME[p.kind].text)}>{THEME[p.kind].label}</div>}
+          <div className="grid gap-x-6 text-xs sm:grid-cols-2">
+            {p.steps.map((s, j) => (
+              <div key={j} className="flex justify-between gap-3 border-b border-line/40 py-1">
+                <span className="text-slate-300">{s.label}</span>
+                <span className="tabular-nums text-slate-400">
+                  {fmtTime(s.duration_s)} ·{' '}
+                  {p.kind === 'pm5'
+                    ? `${fmtPace500(s.pace_s_per_500m)} /500 m · ${s.spm} SPM`
+                    : `${fmtSpeed(s.speed_kmh)} km/h · ${fmtSpeed(s.incline_pct ?? 0)} %`}
+                </span>
+              </div>
+            ))}
+          </div>
+          {p.hr_max && <div className="mt-1 text-xs text-slate-500">Puls höchstens {p.hr_max}</div>}
+          {p.damper && <div className="mt-1 text-xs text-slate-500">Klappe {p.damper}</div>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function StatusIcon({ ps }: { ps: PlanSession }) {
   if (ps.status === 'done') return <CheckCircle2 className="h-5 w-5 text-good" />
   if (ps.status === 'skipped') return <SkipForward className="h-5 w-5 text-slate-600" />
@@ -492,8 +604,14 @@ function StatusIcon({ ps }: { ps: PlanSession }) {
 }
 
 function SessionLine({ ps, startable }: { ps: PlanSession; startable: boolean }) {
+  const [open, setOpen] = useState(false)
   return (
-    <div className={clsx('flex items-center gap-3 rounded-xl border border-line p-3', ps.status === 'skipped' && 'opacity-50')}>
+    <div className={clsx('rounded-xl border border-line', ps.status === 'skipped' && 'opacity-50')}>
+    <div
+      className="flex cursor-pointer items-center gap-3 p-3"
+      onClick={() => setOpen(!open)}
+      title="Abschnitte anzeigen"
+    >
       <StatusIcon ps={ps} />
       <div className="flex shrink-0 -space-x-2">
         {ps.parts.map((p, i) => (
@@ -509,11 +627,83 @@ function SessionLine({ ps, startable }: { ps: PlanSession; startable: boolean })
       </div>
       <Chip className={clsx('hidden sm:inline-flex', INTENSITY_STYLE[ps.parts[0].intensity])}>{CATEGORY_LABEL[ps.category]}</Chip>
       {startable && ps.status === 'planned' && (
-        <Link to={startLink(ps)} className="rounded-lg bg-white/10 p-2 text-white hover:bg-white/20" aria-label="Starten">
+        <Link
+          to={startLink(ps)}
+          onClick={(e) => e.stopPropagation()}
+          className="rounded-lg bg-white/10 p-2 text-white hover:bg-white/20"
+          aria-label="Starten"
+        >
           <Play className="h-4 w-4 fill-current" />
         </Link>
       )}
+      <ChevronDown className={clsx('h-4 w-4 shrink-0 text-slate-500 transition', open && 'rotate-180')} />
     </div>
+    {open && <StepList ps={ps} />}
+    </div>
+  )
+}
+
+const STATUS_LABEL = { done: 'abgeschlossen', cancelled: 'beendet' } as const
+
+/** Frühere Pläne: beendete und abgeschlossene, mit Bilanz; beendete lassen sich fortsetzen. */
+function PastPlans({ hasActive }: { hasActive: boolean }) {
+  const setPlan = usePlan((s) => s.set)
+  const [plans, setPlans] = useState<PastPlan[] | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api<PastPlan[]>('/api/plans').then(setPlans).catch(() => setPlans([]))
+  }, [hasActive])
+  if (!plans?.length) return null
+
+  const resume = async (id: string) => {
+    if (hasActive && !window.confirm('Der aktuelle Plan wird dabei beendet. Fortsetzen?')) return
+    setBusy(id)
+    setError('')
+    try {
+      setPlan(await api<Plan>(`/api/plans/${id}/resume`, { method: 'POST' }))
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const f = (d: string) => new Date(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })
+  return (
+    <section>
+      <SectionTitle>Frühere Pläne</SectionTitle>
+      {error && <div className="mb-2 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</div>}
+      <div className="space-y-2">
+        {plans.map((p) => (
+          <div key={p.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-panel/60 p-3">
+            <History className="h-5 w-5 shrink-0 text-slate-500" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium text-white">
+                {goalLabel(p.goal)} <span className="text-sm font-normal text-slate-500">· {PLAN_TYPES[p.plan_type].label}</span>
+              </div>
+              <div className="text-xs text-slate-400">
+                {f(p.start_date)} – {f(p.target_date)} · {p.sessions_done} von {p.sessions_total} Einheiten ·{' '}
+                {STATUS_LABEL[p.status]}
+              </div>
+            </div>
+            {p.can_resume && (
+              <button
+                onClick={() => resume(p.id)}
+                disabled={busy === p.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel-2 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+              >
+                {busy === p.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Fortsetzen
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Deine Trainings bleiben immer im Verlauf. Ein beendeter Plan lässt sich fortsetzen, solange das Zieldatum mindestens
+        eine Woche entfernt ist; verpasste Wochen werden dabei übersprungen.
+      </p>
+    </section>
   )
 }
 
@@ -564,6 +754,7 @@ function PlanOverview({ plan }: { plan: Plan }) {
             {new Date(plan.target_date).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}
           </div>
           <GoalProgress plan={plan} />
+          <KcalRow plan={plan} />
           <div className="mt-4">
             <div className="flex justify-between text-xs text-slate-400">
               <span>
@@ -629,7 +820,11 @@ function PlanOverview({ plan }: { plan: Plan }) {
                     <div className="font-medium text-white">
                       Woche {week + 1}
                       {deload && <span className="ml-2 text-xs font-normal text-emerald-300">Erholungswoche</span>}
-                      {week === plan.weeks - 1 && <span className="ml-2 text-xs font-normal text-amber-300">Zielwoche</span>}
+                      {week === plan.weeks - 1 && (
+                        <span className="ml-2 text-xs font-normal text-amber-300">
+                          {plan.goal.type === 'weight_loss' ? 'Letzte Woche' : 'Zielwoche'}
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-400">
                       {weekRange(plan, week)} · {fmtMinutes(mins)} · {weekDone}/{sessions.length} erledigt
@@ -682,7 +877,7 @@ function PlanOverview({ plan }: { plan: Plan }) {
             confirmCancel ? 'border-rose-400 bg-rose-500 text-white' : 'border-line bg-panel-2 text-rose-300',
           )}
         >
-          {confirmCancel ? 'Wirklich beenden? Der Plan wird archiviert.' : 'Plan beenden'}
+          {confirmCancel ? 'Wirklich beenden? Du findest ihn danach unter „Frühere Pläne“.' : 'Plan beenden'}
         </button>
       </div>
     </div>

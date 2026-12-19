@@ -48,6 +48,9 @@ def profile_out(p: Profile) -> dict:
         "max_hr": p.max_hr,
         "max_hr_effective": max_hr,
         "resting_hr_effective": resting,
+        "weight_kg": p.weight_kg,
+        "sex": p.sex,
+        "max_speed_kmh": p.max_speed_kmh or 16.0,
         "complete": bool(p.birth_year and p.resting_hr),
         "capacity_row": p.capacity_row,
         "capacity_run": p.capacity_run,
@@ -60,6 +63,9 @@ class ProfileIn(BaseModel):
     birth_year: int | None = Field(default=None, ge=1920, le=2020)
     resting_hr: int | None = Field(default=None, ge=30, le=110)
     max_hr: int | None = Field(default=None, ge=120, le=230)
+    weight_kg: float | None = Field(default=None, ge=30, le=250)
+    sex: Literal["m", "w"] | None = None
+    max_speed_kmh: float = Field(default=16.0, ge=4, le=20)  # MyRun kann höchstens 20 km/h
 
 
 @router.get("/profile")
@@ -71,6 +77,7 @@ async def read_profile(user: User = Depends(current_user), db: AsyncSession = De
 async def write_profile(req: ProfileIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     p = await get_profile(db, user)
     p.birth_year, p.resting_hr, p.max_hr = req.birth_year, req.resting_hr, req.max_hr
+    p.weight_kg, p.sex, p.max_speed_kmh = req.weight_kg, req.sex, req.max_speed_kmh
     await db.flush()
     return profile_out(p)
 
@@ -262,10 +269,10 @@ async def list_assessments(user: User = Depends(current_user), db: AsyncSession 
 
 
 class GoalIn(BaseModel):
-    type: Literal["distance_time", "duration", "level"]
+    type: Literal["distance_time", "duration", "level", "weight_loss"]
     kind: Kind
     distance_m: int | None = Field(default=None, ge=100, le=100_000)
-    time_s: int | None = Field(default=None, ge=60, le=6 * 3600)
+    time_s: int | None = Field(default=None, ge=60, le=8 * 3600)
     minutes: int | None = Field(default=None, ge=10, le=240)
     level: float | None = Field(default=None, ge=1, le=10)
     label: str | None = Field(default=None, max_length=80)
@@ -400,6 +407,23 @@ async def plan_out(db: AsyncSession, plan: Plan, profile: Profile) -> dict:
     nxt = next((ps for ps in rows if ps.status == "planned" and ps.week == now_week), None)
     if nxt is None:
         nxt = next((ps for ps in rows if ps.status == "planned" and ps.week > now_week), None)
+
+    # Kalorien seit Planbeginn und in der aktuellen Planwoche
+    begin = datetime.combine(plan.start_date, datetime.min.time(), tzinfo=timezone.utc)
+    week_begin = begin + timedelta(days=7 * min(now_week, n_weeks - 1))
+    sessions = list(
+        await db.scalars(
+            select(TrainingSession).where(TrainingSession.user_id == plan.user_id, TrainingSession.started_at >= begin)
+        )
+    )
+    status = goal_status(plan, profile)
+    status["kcal_total"] = sum(s.calories or 0 for s in sessions)
+    status["kcal_week"] = sum(s.calories or 0 for s in sessions if s.started_at >= week_begin)
+    if planner.is_weight_loss(plan.goal):
+        resting, max_hr = hr_params(profile)
+        status["hr_ceiling"] = fitness.hr_ceiling(resting, max_hr, planner.WEIGHT_LOSS_HRR)
+        hrs = [s.avg_hr for s in sessions if s.avg_hr and s.started_at >= week_begin]
+        status["avg_hr_week"] = round(sum(hrs) / len(hrs)) if hrs else None
     return {
         "id": str(plan.id),
         "plan_type": plan.plan_type,
@@ -413,7 +437,7 @@ async def plan_out(db: AsyncSession, plan: Plan, profile: Profile) -> dict:
         "weeks": n_weeks,
         "current_week": min(now_week, n_weeks - 1),
         "log": list(reversed(plan.log or [])),
-        "goal_status": goal_status(plan, profile),
+        "goal_status": status,
         "next_session_id": str(nxt.id) if nxt else None,
         "sessions": [plan_session_out(ps) for ps in rows],
     }
@@ -449,6 +473,7 @@ async def cancel_plan(plan_id: uuid.UUID, user: User = Depends(current_user), db
     if not plan or plan.user_id != user.id:
         raise HTTPException(status_code=404, detail="Plan nicht gefunden")
     plan.status = "cancelled"
+    planner.log_entry(plan, "Plan beendet.", "info")
     return {"ok": True}
 
 
@@ -459,3 +484,56 @@ async def get_plan_session(ps_id: uuid.UUID, user: User = Depends(current_user),
     if not ps or not plan or plan.user_id != user.id:
         raise HTTPException(status_code=404, detail="Einheit nicht gefunden")
     return {**plan_session_out(ps), "plan_id": str(plan.id), "plan_type": plan.plan_type}
+
+
+@router.get("/plans")
+async def list_plans(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    """Frühere Pläne (beendet oder abgeschlossen) mit kurzer Bilanz."""
+    plans = list(
+        await db.scalars(
+            select(Plan).where(Plan.user_id == user.id, Plan.status != "active").order_by(Plan.created_at.desc())
+        )
+    )
+    out = []
+    for p in plans:
+        rows = list(await db.scalars(select(PlanSession).where(PlanSession.plan_id == p.id)))
+        out.append(
+            {
+                "id": str(p.id),
+                "plan_type": p.plan_type,
+                "goal": p.goal,
+                "start_date": p.start_date.isoformat(),
+                "target_date": p.target_date.isoformat(),
+                "days_per_week": p.days_per_week,
+                "status": p.status,
+                "sessions_total": len(rows),
+                "sessions_done": sum(1 for r in rows if r.status == "done"),
+                "can_resume": p.status == "cancelled" and p.target_date >= planner.today() + timedelta(days=7),
+            }
+        )
+    return out
+
+
+@router.post("/plans/{plan_id}/resume")
+async def resume_plan(plan_id: uuid.UUID, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    """Beendeten Plan wieder aufnehmen. Verpasste Wochen werden nicht nachträglich bewertet."""
+    plan = await db.get(Plan, plan_id)
+    if not plan or plan.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Plan nicht gefunden")
+    if plan.status != "cancelled" or plan.target_date < planner.today() + timedelta(days=7):
+        raise HTTPException(status_code=422, detail="Dieser Plan lässt sich nicht mehr fortsetzen.")
+    old = await active_plan(db, user)
+    if old:
+        old.status = "cancelled"
+    profile = await get_profile(db, user)
+    now_week = planner.current_week(plan.start_date)
+    rows = list(await db.scalars(select(PlanSession).where(PlanSession.plan_id == plan.id, PlanSession.week < now_week)))
+    for r in rows:
+        if r.status == "planned":
+            r.status = "skipped"
+    plan.status = "active"
+    plan.evaluated_weeks = max(plan.evaluated_weeks, now_week)
+    planner.log_entry(plan, "Plan fortgesetzt.", "info")
+    await db.flush()
+    await regenerate(db, plan, profile, now_week)
+    return await plan_out(db, plan, profile)

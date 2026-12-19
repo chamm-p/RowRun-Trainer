@@ -24,11 +24,13 @@ export function predictTime(kind: DeviceKind, cap: number, distanceM: number): n
 }
 
 export function goalLabel(g: Goal): string {
-  if (g.label) return g.label
   if (g.type === 'distance_time') {
     const d = g.kind === 'pm5' ? fmtMeters(g.distance_m) : fmtKm(g.distance_m, g.distance_m % 1000 ? 1 : 0)
-    return `${d} ${g.kind === 'pm5' ? 'rudern' : 'laufen'} in ${fmtTime(g.time_s)}`
+    const base = g.label ?? `${d} ${g.kind === 'pm5' ? 'rudern' : 'laufen'}`
+    return `${base} in ${fmtTime(g.time_s)}`
   }
+  if (g.label) return g.label
   if (g.type === 'duration') return `${g.minutes} min am Stück ${g.kind === 'pm5' ? 'rudern' : 'laufen'}`
+  if (g.type === 'weight_loss') return 'Abnehmen'
   return `Fitnesslevel ${g.level.toString().replace('.', ',')} ${g.kind === 'pm5' ? 'Rudern' : 'Laufen'}`
 }

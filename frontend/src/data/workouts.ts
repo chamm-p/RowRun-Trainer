@@ -8,6 +8,7 @@ export interface Step {
   speed_kmh?: number // Laufen
   incline_pct?: number // Laufen
   free?: boolean // keine Vorgabe anzeigen (Einschätzungstest)
+  hr_max?: number // Puls-Obergrenze (Abnehm-Pläne)
 }
 
 export type Intensity = 'locker' | 'mittel' | 'hart'
@@ -26,6 +27,7 @@ export interface Workout {
   part?: number
   partsTotal?: number
   nextKind?: DeviceKind // Kombi-Mix: Gerät für den nächsten Teil
+  hrMax?: number // Puls-Obergrenze (Abnehm-Pläne)
 }
 
 /** Klappenstellung: Ausdauer 4, Intervalle 5 (Drag Factor ca. 115–135). */
@@ -67,7 +69,15 @@ export const ASSESS_WARMUP_S = 60
 interface PlanSessionLike {
   id: string
   category: Category
-  parts: { kind: DeviceKind; title: string; subtitle: string; intensity: Intensity; steps: Step[]; damper?: number }[]
+  parts: {
+    kind: DeviceKind
+    title: string
+    subtitle: string
+    intensity: Intensity
+    steps: Step[]
+    damper?: number
+    hr_max?: number
+  }[]
 }
 
 export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | undefined {
@@ -81,6 +91,7 @@ export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | un
     intensity: p.intensity,
     steps: p.steps,
     damper: p.damper,
+    hrMax: p.hr_max,
     category: ps.category,
     planSessionId: ps.id,
     part,
@@ -187,35 +198,35 @@ export const WORKOUTS: Workout[] = [
     id: 'run-free',
     kind: 'myrun',
     title: 'Freies Laufen',
-    subtitle: 'Ohne Vorgabe – der Geist läuft 9,5 km/h',
+    subtitle: 'Ohne Vorgabe – der Geist läuft 9,5 km/h bei 1 %',
     intensity: 'locker',
-    steps: [{ label: 'Frei', duration_s: min(60), speed_kmh: 9.5 }],
+    steps: [{ label: 'Frei', duration_s: min(60), speed_kmh: 9.5, incline_pct: 1 }],
   },
   {
     id: 'run-easy',
     kind: 'myrun',
     title: 'Lockerer Dauerlauf 35 min',
-    subtitle: '9,8 km/h, zum Schluss 5 min auslaufen',
+    subtitle: '9,8 km/h bei 1 % Steigung, zum Schluss 5 min auslaufen',
     intensity: 'locker',
     steps: [
-      { label: 'Einlaufen', duration_s: min(5), speed_kmh: 8.5 },
-      { label: 'Dauerlauf', duration_s: min(25), speed_kmh: 9.8 },
-      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 8 },
+      { label: 'Einlaufen', duration_s: min(5), speed_kmh: 8.5, incline_pct: 1 },
+      { label: 'Dauerlauf', duration_s: min(25), speed_kmh: 9.8, incline_pct: 1 },
+      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 8, incline_pct: 1 },
     ],
   },
   {
     id: 'run-int',
     kind: 'myrun',
     title: 'Intervalle 5 × 3 min',
-    subtitle: '12,5 km/h, 2 min Trabpause',
+    subtitle: '12,5 km/h bei 1 %, 2 min Trabpause',
     intensity: 'hart',
     steps: [
-      { label: 'Einlaufen', duration_s: min(6), speed_kmh: 8.5 },
+      { label: 'Einlaufen', duration_s: min(6), speed_kmh: 8.5, incline_pct: 1 },
       ...repeat(5, [
-        { label: 'Schnell', duration_s: min(3), speed_kmh: 12.5 },
-        { label: 'Trabpause', duration_s: min(2), speed_kmh: 8 },
+        { label: 'Schnell', duration_s: min(3), speed_kmh: 12.5, incline_pct: 1 },
+        { label: 'Trabpause', duration_s: min(2), speed_kmh: 8, incline_pct: 1 },
       ]),
-      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 7.5 },
+      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 7.5, incline_pct: 1 },
     ],
   },
   {
@@ -225,13 +236,45 @@ export const WORKOUTS: Workout[] = [
     subtitle: '10 – 11 – 12 – 11 – 10 km/h, je 4 min',
     intensity: 'mittel',
     steps: [
-      { label: 'Einlaufen', duration_s: min(5), speed_kmh: 8.5 },
-      { label: 'Stufe 1', duration_s: min(4), speed_kmh: 10 },
-      { label: 'Stufe 2', duration_s: min(4), speed_kmh: 11 },
-      { label: 'Spitze', duration_s: min(4), speed_kmh: 12 },
-      { label: 'Stufe 4', duration_s: min(4), speed_kmh: 11 },
-      { label: 'Stufe 5', duration_s: min(4), speed_kmh: 10 },
-      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 8 },
+      { label: 'Einlaufen', duration_s: min(5), speed_kmh: 8.5, incline_pct: 1 },
+      { label: 'Stufe 1', duration_s: min(4), speed_kmh: 10, incline_pct: 1 },
+      { label: 'Stufe 2', duration_s: min(4), speed_kmh: 11, incline_pct: 1 },
+      { label: 'Spitze', duration_s: min(4), speed_kmh: 12, incline_pct: 1 },
+      { label: 'Stufe 4', duration_s: min(4), speed_kmh: 11, incline_pct: 1 },
+      { label: 'Stufe 5', duration_s: min(4), speed_kmh: 10, incline_pct: 1 },
+      { label: 'Auslaufen', duration_s: min(5), speed_kmh: 8, incline_pct: 1 },
+    ],
+  },
+  {
+    id: 'run-hills',
+    kind: 'myrun',
+    title: 'Hügel 6 × 2 min',
+    subtitle: '9 km/h bei 6 % bergauf, 2 min locker flach',
+    intensity: 'hart',
+    steps: [
+      { label: 'Einlaufen', duration_s: min(6), speed_kmh: 8.5, incline_pct: 1 },
+      ...repeat(6, [
+        { label: 'Bergauf', duration_s: min(2), speed_kmh: 9, incline_pct: 6 },
+        { label: 'Locker', duration_s: min(2), speed_kmh: 7.5, incline_pct: 0.5 },
+      ]),
+      { label: 'Auslaufen', duration_s: min(4), speed_kmh: 7.5, incline_pct: 1 },
+    ],
+  },
+  {
+    id: 'run-incline-walk',
+    kind: 'myrun',
+    title: 'Steigungs-Walk 40 min',
+    subtitle: '5,5 km/h, Steigung wechselt 4 – 8 – 10 % · Puls bleibt ruhig',
+    intensity: 'locker',
+    category: 'calm',
+    steps: [
+      { label: 'Einlaufen', duration_s: min(5), speed_kmh: 5, incline_pct: 1 },
+      ...repeat(4, [
+        { label: 'Steigung 4 %', duration_s: min(3), speed_kmh: 5.5, incline_pct: 4 },
+        { label: 'Steigung 8 %', duration_s: min(3), speed_kmh: 5.5, incline_pct: 8 },
+        { label: 'Steigung 10 %', duration_s: min(2), speed_kmh: 5.2, incline_pct: 10 },
+      ]),
+      { label: 'Ausgehen', duration_s: min(3), speed_kmh: 4.5, incline_pct: 0 },
     ],
   },
 ]

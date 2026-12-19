@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Heart } from 'lucide-react'
+import { Flame, Heart } from 'lucide-react'
 import type { SessionSummary } from '../live/types'
 import { fmtDate, fmtKm, fmtMeters, fmtPace500, fmtSpeed, fmtTime } from '../lib/format'
 import { KindBadge } from './ui'
@@ -20,6 +20,12 @@ export function SessionRow({ s }: { s: SessionSummary }) {
               {s.avg_hr}
             </span>
           )}
+          {s.calories > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <Flame className="h-3 w-3 text-orange-400" />
+              {Math.round(s.calories)} kcal
+            </span>
+          )}
         </div>
       </div>
       <div className="text-right">
@@ -27,7 +33,7 @@ export function SessionRow({ s }: { s: SessionSummary }) {
           {s.kind === 'pm5' ? fmtMeters(s.distance_m) : fmtKm(s.distance_m)}
         </div>
         <div className="text-xs tabular-nums text-slate-400">
-          {s.kind === 'pm5' ? `${fmtPace500(s.avg_pace_s_per_500m)} /500` : `${fmtSpeed(s.avg_speed_kmh)} km/h`}
+          {s.kind === 'pm5' ? `${fmtPace500(s.avg_pace_s_per_500m)} /500` : `${fmtSpeed(s.avg_speed_kmh)} km/h${s.avg_incline_pct ? ` · ${fmtSpeed(s.avg_incline_pct)} %` : ""}`}
         </div>
       </div>
       {gap != null && (

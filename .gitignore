@@ -19,3 +19,6 @@ recordings/
 
 # macOS
 .DS_Store
+
+# Testvideos für die Samba-Testfreigabe (docker-compose.test.yml)
+test-videos/

@@ -112,11 +112,18 @@ def capacity_needed(kind: str, distance_m: float, time_s: float) -> float:
 
 # ───────────────────────────── Trainingsbereiche ─────────────────────────────
 
-# Anteil der Kapazität je Abschnittstyp. Rudern bezieht sich auf Watt, Laufen auf km/h.
-ROW_ZONES = {"recovery": 0.55, "easy": 0.72, "long": 0.82, "tempo": 0.95, "interval": 1.18, "warmup": 0.65}
-RUN_ZONES = {"recovery": 0.72, "easy": 0.86, "long": 0.90, "tempo": 1.0, "interval": 1.14, "warmup": 0.80}
-ROW_SPM = {"recovery": 18, "easy": 20, "long": 21, "tempo": 24, "interval": 27, "warmup": 20}
+# Anteil der Kapazität je Abschnittstyp. Rudern bezieht sich auf Watt, Laufen auf km/h (flach gerechnet).
+# „calm“ ist der ruhige Bereich für Abnehm-Pläne: deutlich unter der Kapazität, Puls bleibt niedrig.
+ROW_ZONES = {
+    "recovery": 0.55, "calm": 0.64, "easy": 0.72, "long": 0.82, "tempo": 0.95, "interval": 1.18, "warmup": 0.65,
+}
+RUN_ZONES = {
+    "recovery": 0.72, "calm": 0.78, "easy": 0.86, "long": 0.90, "tempo": 1.0, "interval": 1.14, "warmup": 0.80,
+}
+ROW_SPM = {"recovery": 18, "calm": 19, "easy": 20, "long": 21, "tempo": 24, "interval": 27, "warmup": 20}
 RUN_INCLINE = 1.0  # 1 % entspricht etwa dem Laufen im Freien
+MAX_INCLINE = 12.0  # MyRun: 0–12 % in 0,5-%-Schritten
+MIN_SPEED, MAX_SPEED = 0.8, 20.0  # MyRun: 0,8–20 km/h in 0,1-km/h-Schritten
 
 
 def row_target(cap: float, zone: str, intensity: float) -> dict:
@@ -124,11 +131,18 @@ def row_target(cap: float, zone: str, intensity: float) -> dict:
     return {"pace_s_per_500m": round(pace_from_watts(watts), 1), "spm": ROW_SPM[zone], "watts": round(watts)}
 
 
-def run_target(cap: float, zone: str, intensity: float) -> dict:
-    speed = cap * RUN_ZONES[zone] * intensity / (1 + 0.045 * RUN_INCLINE)
-    return {"speed_kmh": round(max(4.0, speed), 1), "incline_pct": RUN_INCLINE}
+def run_target(cap: float, zone: str, intensity: float, incline: float = RUN_INCLINE) -> dict:
+    """Tempo so, dass die Belastung mit Steigung der flachen Zielbelastung entspricht."""
+    incline = round(max(0.0, min(MAX_INCLINE, incline)) * 2) / 2
+    speed = cap * RUN_ZONES[zone] * intensity / (1 + 0.045 * incline)
+    return {"speed_kmh": round(max(3.5, min(MAX_SPEED, speed)), 1), "incline_pct": incline}
+
+
+def hr_ceiling(resting: int, max_hr: int, fraction: float) -> int:
+    """Puls bei einem Anteil der Herzfrequenzreserve (Karvonen)."""
+    return round(resting + fraction * (max_hr - resting))
 
 
 def damper_for(category: str) -> int:
     """Empfohlene Klappenstellung am Concept2: Ausdauer 4, Intervalle 5 (Drag Factor ca. 115–135)."""
-    return 5 if category in ("interval", "goal") else 4
+    return 5 if category in ("interval", "goal", "tempo") else 4

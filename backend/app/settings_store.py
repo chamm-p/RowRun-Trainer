@@ -63,3 +63,11 @@ async def ensure_jwt_secret(db: AsyncSession) -> str:
 
 def oidc_usable(cfg: dict[str, Any], base_url: str) -> bool:
     return bool(cfg.get("enabled") and cfg.get("discovery_url") and cfg.get("client_id") and base_url)
+
+
+async def get_video_source(db: AsyncSession) -> dict[str, Any]:
+    """NAS-Freigabe mit den Laufvideos (siehe app.video_source)."""
+    from app.video_source import DEFAULT_SOURCE
+
+    stored = await get_value(db, "video_source", {}) or {}
+    return {**DEFAULT_SOURCE, **stored}

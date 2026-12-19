@@ -1,58 +1,61 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { api } from '../auth/api'
-import type { DeviceKind } from '../live/types'
 
+/** Laufvideo aus dem freigegebenen NAS-Ordner. */
 export interface Video {
   id: string
-  youtube_id: string
-  title: string
-  kind: DeviceKind
+  name: string
+  path: string
+  size: number
   base_speed_kmh: number
-  position_s: number
   duration_s: number | null
+  position_s: number
 }
 
 interface VideoStore {
   videos: Video[]
+  configured: boolean
+  error: string | null
+  mediaToken: string | null
   loaded: boolean
+  loading: boolean
   load: () => Promise<void>
-  add: (v: { url: string; title?: string; kind: DeviceKind; base_speed_kmh: number }) => Promise<Video>
-  update: (id: string, patch: Partial<Pick<Video, 'title' | 'base_speed_kmh' | 'position_s' | 'duration_s'>>) => Promise<void>
-  remove: (id: string) => Promise<void>
+  update: (id: string, patch: Partial<Pick<Video, 'base_speed_kmh' | 'position_s' | 'duration_s'>>) => Promise<void>
 }
 
 export const useVideos = create<VideoStore>((set, get) => ({
   videos: [],
+  configured: false,
+  error: null,
+  mediaToken: null,
   loaded: false,
-  load: async () => set({ videos: await api<Video[]>('/api/videos'), loaded: true }),
-  add: async (body) => {
-    const v = await api<Video>('/api/videos', { body })
-    set({ videos: [v, ...get().videos] })
-    return v
+  loading: false,
+  load: async () => {
+    if (get().loading) return
+    set({ loading: true })
+    try {
+      const r = await api<{ configured: boolean; videos: Video[]; error: string | null; media_token: string | null }>(
+        '/api/videos',
+      )
+      set({ videos: r.videos, configured: r.configured, error: r.error, mediaToken: r.media_token, loaded: true })
+    } catch (e) {
+      set({ error: (e as Error).message, loaded: true })
+    } finally {
+      set({ loading: false })
+    }
   },
   update: async (id, patch) => {
-    const v = await api<Video>(`/api/videos/${id}`, { method: 'PATCH', body: patch })
-    set({ videos: get().videos.map((x) => (x.id === id ? v : x)) })
-  },
-  remove: async (id) => {
-    await api(`/api/videos/${id}`, { method: 'DELETE' })
-    set({ videos: get().videos.filter((x) => x.id !== id) })
+    set({ videos: get().videos.map((v) => (v.id === id ? { ...v, ...patch } : v)) })
+    await api(`/api/videos/${id}`, { method: 'PATCH', body: patch })
   },
 }))
 
-/** Welches Video läuft beim nächsten Training auf welchem Gerät (null = ohne Video). Bleibt im Gerät gespeichert. */
-export const useVideoChoice = create<{
-  choice: Record<DeviceKind, string | null>
-  choose: (kind: DeviceKind, id: string | null) => void
-}>()(
-  persist(
-    (set, get) => ({
-      choice: { pm5: null, myrun: null },
-      choose: (kind, id) => set({ choice: { ...get().choice, [kind]: id } }),
-    }),
-    { name: 'rowrun-video-choice' },
-  ),
-)
+export function streamUrl(id: string, token: string | null): string {
+  return `/api/videos/${id}/stream?t=${encodeURIComponent(token ?? '')}`
+}
 
-export const thumbnail = (youtubeId: string) => `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`
+/** Gewähltes Laufvideo (null = ohne Video). Bleibt auf dem Gerät gespeichert. */
+export const useVideoChoice = create<{ videoId: string | null; choose: (id: string | null) => void }>()(
+  persist((set) => ({ videoId: null, choose: (videoId) => set({ videoId }) }), { name: 'rowrun-video-choice-v2' }),
+)

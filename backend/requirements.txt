@@ -11,3 +11,6 @@ httpx==0.28.1
 python-jose[cryptography]==3.3.0   # eigene App-Tokens (JWT)
 bcrypt==4.2.1                       # Passwort-Hashing
 authlib==1.6.5                      # OIDC: Discovery + JWKS-Prüfung
+
+# ─── Laufvideos von der NAS ───
+smbprotocol==1.15.0

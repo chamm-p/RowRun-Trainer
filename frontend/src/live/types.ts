@@ -37,7 +37,9 @@ export interface DeviceStatus {
   simulated: boolean
 }
 
-export type Category = 'easy' | 'long' | 'interval' | 'goal' | 'test'
+export type Category =
+  | 'easy' | 'long' | 'interval' | 'goal' | 'test'
+  | 'hill' | 'tempo' | 'calm' | 'calm_long' | 'incline'
 
 /** Eine gespeicherte Einheit (so wie sie das Backend liefert). */
 export interface SessionSummary {

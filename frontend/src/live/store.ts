@@ -1,16 +1,38 @@
 import { create } from 'zustand'
 import { api } from '../auth/api'
-import { ASSESS_WARMUP_S, plannedDistanceAdj, workoutDuration, type Adjust, type Workout } from '../data/workouts'
+import {
+  ASSESS_WARMUP_S,
+  pctAt,
+  plannedDistanceAdj,
+  scaleStep,
+  stepAt,
+  workoutDuration,
+  type Adjust,
+  type Workout,
+} from '../data/workouts'
 import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
+import type { Body } from './calories'
 import { createSim, stepSim, type SimState } from './simulator'
+import { announceBeep, countdownBeep } from './sound'
+import {
+  ANNOUNCE_S,
+  CONTROL_OFF,
+  clampTarget,
+  sameTarget,
+  sendTreadmill,
+  type BeltTarget,
+  type Control,
+  type ControlMode,
+} from './treadmill'
 import type { DeviceKind, DeviceStatus, LiveSample, SaveResult, SessionSummary, Split } from './types'
 
-export type Phase = 'idle' | 'running' | 'paused' | 'finished'
+export type Phase = 'idle' | 'countdown' | 'running' | 'paused' | 'finished'
 
-export const ADJUST_STEP = 5 // Prozent je Tipp auf „leichter“/„härter“
-export const ADJUST_RANGE: [number, number] = [-20, 15]
+export const ADJUST_STEP = 10 // Prozent je Tipp auf „leichter“/„härter“ (Laufen: ca. 1 km/h)
+export const ADJUST_RANGE: [number, number] = [-30, 20]
+export const COUNTDOWN_S = 5
 
 export interface SaveState {
   state: 'idle' | 'saving' | 'saved' | 'error'
@@ -29,19 +51,24 @@ export interface DeviceLive {
   summary: Omit<SessionSummary, 'id'> | null
   assessmentValid: boolean
   save: SaveState
+  countdown: number | null // Sekunden bis zum Start
+  control: Control // Laufbandsteuerung (nur MyRun)
 }
 
 interface LiveStore {
   devices: Record<DeviceKind, DeviceLive>
   simSpeed: number // Zeitraffer für die Simulation (1 = Echtzeit)
   setSimSpeed: (n: number) => void
-  start: (kind: DeviceKind, workout: Workout) => void
+  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode }) => void
   pause: (kind: DeviceKind) => void
   resume: (kind: DeviceKind) => void
   stop: (kind: DeviceKind) => void
   reset: (kind: DeviceKind) => void
   adjustLevel: (kind: DeviceKind, delta: number) => void
   retrySave: (kind: DeviceKind) => void
+  setControlMode: (kind: DeviceKind, mode: ControlMode) => void
+  nudgeBelt: (kind: DeviceKind, dSpeed: number, dIncline: number) => void
+  stopBelt: (kind: DeviceKind) => void
 }
 
 const TICK_MS = 500
@@ -91,6 +118,8 @@ function initialDevice(kind: DeviceKind): DeviceLive {
     summary: null,
     assessmentValid: false,
     save: { state: 'idle' },
+    countdown: null,
+    control: CONTROL_OFF,
   }
 }
 
@@ -98,6 +127,46 @@ function clearTimer(kind: DeviceKind) {
   const t = timers[kind]
   if (t) clearInterval(t)
   delete timers[kind]
+}
+
+const countdowns: Partial<Record<DeviceKind, ReturnType<typeof setInterval>>> = {}
+
+function clearCountdown(kind: DeviceKind) {
+  const t = countdowns[kind]
+  if (t) clearInterval(t)
+  delete countdowns[kind]
+}
+
+function body(): Body | null {
+  const p = useProfile.getState().profile
+  if (!p) return null
+  return { weight_kg: p.weight_kg, age: p.birth_year ? new Date().getFullYear() - p.birth_year : null, sex: p.sex }
+}
+
+const maxSpeed = () => useProfile.getState().profile?.max_speed_kmh ?? 16
+
+/** Vorgabe des Plans zur Zeit t (mit Stufe), auf die Grenzen des Laufbands begrenzt. */
+export function planTarget(w: Workout, t: number, adj: Adjust[]): BeltTarget {
+  const s = scaleStep('myrun', stepAt(w, Math.min(t, workoutDuration(w) - 0.1)).step, pctAt(adj, t))
+  return clampTarget({ speed: s.speed_kmh ?? 8, incline: s.incline_pct ?? 0 }, maxSpeed())
+}
+
+/** Automatik: Änderungen 3 s vorher ankündigen, dann übernehmen. */
+function autoControl(c: Control, w: Workout, t: number, adj: Adjust[], quiet: boolean): Control {
+  // Blick 3 s voraus: So greift die Änderung genau zum Abschnittswechsel.
+  const want = planTarget(w, t + ANNOUNCE_S, adj)
+  if (c.pending && t >= c.pending.at) {
+    const { at: _at, ...target } = c.pending
+    sendTreadmill({ type: 'set', ...target })
+    return { ...c, target, pending: null }
+  }
+  if (sameTarget(want, c.target)) return c.pending ? { ...c, pending: null } : c
+  if (!c.pending) {
+    if (!quiet) announceBeep(want.speed > (c.target?.speed ?? 0) || want.incline > (c.target?.incline ?? 0))
+    return { ...c, pending: { ...want, at: t + ANNOUNCE_S } }
+  }
+  if (!sameTarget(want, c.pending)) return { ...c, pending: { ...want, at: c.pending.at } }
+  return c
 }
 
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined)
@@ -142,6 +211,7 @@ export const useLive = create<LiveStore>((set, get) => {
   const finish = (kind: DeviceKind) => {
     clearTimer(kind)
     const dev = get().devices[kind]
+    if (dev.control.mode !== 'off') sendTreadmill({ type: 'stop' }) // Ende der Einheit: Band anhalten
     const acc = accs[kind]
     const w = dev.workout
     const cur = dev.current
@@ -200,8 +270,18 @@ export const useLive = create<LiveStore>((set, get) => {
     let splits = dev.splits
     const fresh: LiveSample[] = []
 
+    let control = dev.control
+    const b = body()
     for (let i = 0; i < get().simSpeed; i++) {
-      sample = stepSim(kind, w, acc.sim, TICK_MS / 1000, dev.adjust)
+      if (control.mode === 'auto') {
+        const before = control.pending
+        control = autoControl(control, w, acc.sim.t, dev.adjust, i > 0)
+        if (i > 0 && !before && control.pending) announceBeep(true) // im Zeitraffer trotzdem ankündigen
+      }
+      sample = stepSim(kind, w, acc.sim, TICK_MS / 1000, dev.adjust, {
+        belt: control.mode !== 'off' ? control.target : null,
+        body: b,
+      })
       fresh.push(sample)
       if (sample.hr != null) {
         acc.hrSum += sample.hr
@@ -237,7 +317,7 @@ export const useLive = create<LiveStore>((set, get) => {
       if (sample.t >= total) break
     }
 
-    patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits })
+    patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits, control })
     if (sample && sample.t >= total) finish(kind)
   }
 
@@ -250,27 +330,95 @@ export const useLive = create<LiveStore>((set, get) => {
     devices: { pm5: initialDevice('pm5'), myrun: initialDevice('myrun') },
     simSpeed: 1,
     setSimSpeed: (n) => set({ simSpeed: n }),
-    start: (kind, workout) => {
-      accs[kind] = newAcc()
+    start: (kind, workout, opts) => {
+      clearTimer(kind)
+      clearCountdown(kind)
+      delete accs[kind]
       delete payloads[kind]
       const dev = get().devices[kind]
-      patch(kind, { ...initialDevice(kind), phase: 'running', workout, status: { ...dev.status, state: 'active' } })
-      run(kind)
+      const mode: ControlMode = kind === 'myrun' ? (opts?.control ?? 'off') : 'off'
+      const control: Control = mode === 'off' ? CONTROL_OFF : { mode, target: planTarget(workout, 0, []), pending: null }
+      patch(kind, {
+        ...initialDevice(kind),
+        phase: 'countdown',
+        countdown: COUNTDOWN_S,
+        workout,
+        control,
+        status: { ...dev.status, state: 'active' },
+      })
+      countdownBeep(COUNTDOWN_S)
+      countdowns[kind] = setInterval(() => {
+        const n = (get().devices[kind].countdown ?? 1) - 1
+        countdownBeep(n)
+        if (n > 0) {
+          patch(kind, { countdown: n })
+          return
+        }
+        clearCountdown(kind)
+        accs[kind] = newAcc() // Startzeit erst nach dem Countdown
+        const c = get().devices[kind].control
+        if (c.mode !== 'off' && c.target) sendTreadmill({ type: 'set', ...c.target })
+        patch(kind, { phase: 'running', countdown: null })
+        run(kind)
+      }, 1000)
     },
     pause: (kind) => {
       clearTimer(kind)
+      if (get().devices[kind].control.mode !== 'off') sendTreadmill({ type: 'stop' })
       patch(kind, { phase: 'paused' })
     },
     resume: (kind) => {
+      const c = get().devices[kind].control
+      if (c.mode !== 'off' && c.target) sendTreadmill({ type: 'set', ...c.target })
       patch(kind, { phase: 'running' })
       run(kind)
     },
-    stop: (kind) => finish(kind),
+    stop: (kind) => {
+      clearCountdown(kind)
+      finish(kind)
+    },
     reset: (kind) => {
       clearTimer(kind)
+      clearCountdown(kind)
+      if (get().devices[kind].control.mode !== 'off') sendTreadmill({ type: 'stop' })
       delete accs[kind]
       delete payloads[kind]
       patch(kind, initialDevice(kind))
+    },
+    setControlMode: (kind, mode) => {
+      if (kind !== 'myrun') return
+      const dev = get().devices[kind]
+      if (mode === 'off') {
+        patch(kind, { control: CONTROL_OFF })
+        return
+      }
+      // Beim Einschalten mitten im Lauf vom aktuellen Bandwert ausgehen, nicht springen.
+      const cur = dev.current
+      const fromBelt =
+        cur?.speed_kmh != null ? clampTarget({ speed: cur.speed_kmh, incline: cur.incline_pct ?? 0 }, maxSpeed()) : null
+      const target =
+        dev.control.target ?? fromBelt ?? (dev.workout ? planTarget(dev.workout, cur?.t ?? 0, dev.adjust) : null)
+      patch(kind, { control: { mode, target, pending: null } })
+    },
+    nudgeBelt: (kind, dSpeed, dIncline) => {
+      if (kind !== 'myrun') return
+      const dev = get().devices[kind]
+      if (dev.phase === 'finished' || dev.phase === 'idle') return
+      const cur = dev.current
+      const base: BeltTarget = dev.control.target ??
+        (cur?.speed_kmh != null
+          ? { speed: cur.speed_kmh, incline: cur.incline_pct ?? 0 }
+          : dev.workout
+            ? planTarget(dev.workout, 0, dev.adjust)
+            : { speed: 6, incline: 1 })
+      const target = clampTarget({ speed: base.speed + dSpeed, incline: base.incline + dIncline }, maxSpeed())
+      if (dev.phase === 'running') sendTreadmill({ type: 'set', ...target })
+      // Eingriff von Hand schaltet die Automatik ab
+      patch(kind, { control: { mode: 'manual', target, pending: null } })
+    },
+    stopBelt: (kind) => {
+      sendTreadmill({ type: 'stop' })
+      get().stop(kind)
     },
     adjustLevel: (kind, delta) => {
       const dev = get().devices[kind]

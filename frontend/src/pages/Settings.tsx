@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import {
   CheckCircle2,
   Copy,
+  Film,
   Globe,
   HeartPulse,
   House,
@@ -18,7 +19,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useLogout } from '../components/Layout'
 import { api } from '../auth/api'
 import { useAuth, useSetup } from '../auth/store'
-import { useProfile } from '../store/profile'
+import { useProfile, type Profile } from '../store/profile'
+import { useVideos } from '../store/videos'
 import { Card, SectionTitle } from '../components/ui'
 import { inputClass } from './Login'
 
@@ -132,6 +134,7 @@ export default function Settings() {
       <ProfileSection />
 
       {isAdmin && <AdminSettings />}
+      {isAdmin && <VideoSourceSettings />}
     </div>
   )
 }
@@ -139,7 +142,7 @@ export default function Settings() {
 function ProfileSection() {
   const profile = useProfile((s) => s.profile)
   const save = useProfile((s) => s.save)
-  const [form, setForm] = useState({ birth_year: '', resting_hr: '', max_hr: '' })
+  const [form, setForm] = useState({ birth_year: '', resting_hr: '', max_hr: '', weight_kg: '', sex: '', max_speed_kmh: '16' })
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -149,15 +152,25 @@ function ProfileSection() {
       birth_year: profile.birth_year?.toString() ?? '',
       resting_hr: profile.resting_hr?.toString() ?? '',
       max_hr: profile.max_hr?.toString() ?? '',
+      weight_kg: profile.weight_kg?.toString().replace('.', ',') ?? '',
+      sex: profile.sex ?? '',
+      max_speed_kmh: profile.max_speed_kmh.toString().replace('.', ','),
     })
   }, [profile])
 
-  const num = (v: string) => (v.trim() ? Number(v) : null)
+  const num = (v: string) => (v.trim() ? Number(v.replace(',', '.')) : null)
   const submit = async () => {
     setBusy(true)
     setMessage(null)
     try {
-      await save({ birth_year: num(form.birth_year), resting_hr: num(form.resting_hr), max_hr: num(form.max_hr) })
+      await save({
+        birth_year: num(form.birth_year),
+        resting_hr: num(form.resting_hr),
+        max_hr: num(form.max_hr),
+        weight_kg: num(form.weight_kg),
+        sex: (form.sex || null) as Profile['sex'],
+        max_speed_kmh: num(form.max_speed_kmh) ?? 16,
+      })
       setMessage({ ok: true, text: 'Gespeichert.' })
     } catch (e) {
       setMessage({ ok: false, text: (e as Error).message })
@@ -165,6 +178,16 @@ function ProfileSection() {
       setBusy(false)
     }
   }
+
+  const input = (key: keyof typeof form, placeholder: string, mode: 'numeric' | 'decimal' = 'numeric') => (
+    <input
+      value={form[key]}
+      onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+      inputMode={mode}
+      placeholder={placeholder}
+      className={inputClass}
+    />
+  )
 
   return (
     <section>
@@ -175,28 +198,12 @@ function ProfileSection() {
       </SectionTitle>
       <Card className="space-y-4">
         <p className="text-sm text-slate-400">
-          Für Pulszonen und Fitnesslevel. Den Ruhepuls misst du am besten morgens im Liegen – oder nimm den Wert aus
-          der Apple-Health-App.
+          Für Pulszonen, Fitnesslevel und Kalorien. Den Ruhepuls misst du am besten morgens im Liegen – oder nimm den
+          Wert aus der Apple-Health-App.
         </p>
         <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Geburtsjahr">
-            <input
-              value={form.birth_year}
-              onChange={(e) => setForm({ ...form, birth_year: e.target.value })}
-              inputMode="numeric"
-              placeholder="1980"
-              className={inputClass}
-            />
-          </Field>
-          <Field label="Ruhepuls">
-            <input
-              value={form.resting_hr}
-              onChange={(e) => setForm({ ...form, resting_hr: e.target.value })}
-              inputMode="numeric"
-              placeholder="60"
-              className={inputClass}
-            />
-          </Field>
+          <Field label="Geburtsjahr">{input('birth_year', '1980')}</Field>
+          <Field label="Ruhepuls">{input('resting_hr', '60')}</Field>
           <Field
             label="Maximalpuls (optional)"
             hint={
@@ -205,13 +212,20 @@ function ProfileSection() {
                 : `Leer lassen = aus dem Alter geschätzt (${profile?.max_hr_effective ?? '–'} bpm).`
             }
           >
-            <input
-              value={form.max_hr}
-              onChange={(e) => setForm({ ...form, max_hr: e.target.value })}
-              inputMode="numeric"
-              placeholder={profile ? String(profile.max_hr_effective) : ''}
-              className={inputClass}
-            />
+            {input('max_hr', profile ? String(profile.max_hr_effective) : '')}
+          </Field>
+          <Field label="Gewicht (kg)" hint="Für die Kalorienschätzung.">
+            {input('weight_kg', '80', 'decimal')}
+          </Field>
+          <Field label="Geschlecht" hint="Nur für die Kalorienformel.">
+            <select value={form.sex} onChange={(e) => setForm({ ...form, sex: e.target.value })} className={inputClass}>
+              <option value="">keine Angabe</option>
+              <option value="m">männlich</option>
+              <option value="w">weiblich</option>
+            </select>
+          </Field>
+          <Field label="Höchsttempo Laufband (km/h)" hint="Schneller stellt die App das Laufband nie.">
+            {input('max_speed_kmh', '16', 'decimal')}
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-4">
@@ -221,6 +235,131 @@ function ProfileSection() {
             className="inline-flex items-center gap-2 rounded-xl bg-row px-4 py-2.5 text-sm font-semibold text-ink hover:bg-cyan-300 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Profil speichern
+          </button>
+          {message && <span className={clsx('text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
+        </div>
+      </Card>
+    </section>
+  )
+}
+
+interface VideoSourceForm {
+  server: string
+  share: string
+  folder: string
+  username: string
+  password: string
+  password_set: boolean
+  port: number
+}
+
+function VideoSourceSettings() {
+  const [form, setForm] = useState<VideoSourceForm | null>(null)
+  const [busy, setBusy] = useState<'save' | 'test' | null>(null)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const reloadVideos = useVideos((s) => s.load)
+
+  useEffect(() => {
+    api<Omit<VideoSourceForm, 'password'>>('/api/settings/videos')
+      .then((v) => setForm({ ...v, password: '' }))
+      .catch((e: Error) => setMessage({ ok: false, text: e.message }))
+  }, [])
+
+  if (!form) return null
+  const body = { ...form, password: form.password ? form.password : null }
+
+  const test = async () => {
+    setBusy('test')
+    setMessage(null)
+    try {
+      const r = await api<{ ok: boolean; error?: string; count?: number; examples?: string[] }>('/api/settings/videos/test', { body })
+      setMessage(
+        r.ok
+          ? { ok: true, text: `Verbunden – ${r.count} Video${r.count === 1 ? '' : 's'} gefunden${r.examples?.length ? `: ${r.examples.join(', ')}` : ''}.` }
+          : { ok: false, text: r.error ?? 'Fehler' },
+      )
+    } catch (e) {
+      setMessage({ ok: false, text: (e as Error).message })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const saveSource = async () => {
+    setBusy('save')
+    setMessage(null)
+    try {
+      const v = await api<Omit<VideoSourceForm, 'password'>>('/api/settings/videos', { method: 'PUT', body })
+      setForm({ ...v, password: '' })
+      setMessage({ ok: true, text: 'Gespeichert.' })
+      reloadVideos()
+    } catch (e) {
+      setMessage({ ok: false, text: (e as Error).message })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const set = (patch: Partial<VideoSourceForm>) => setForm({ ...form, ...patch })
+
+  return (
+    <section>
+      <SectionTitle>
+        <span className="inline-flex items-center gap-2">
+          <Film className="h-4 w-4" /> Laufvideos (NAS)
+        </span>
+      </SectionTitle>
+      <Card className="space-y-4">
+        <p className="text-sm text-slate-400">
+          Videos aus einer Freigabe auf der NAS (SMB). Die App zeigt alle mp4-, m4v- und mov-Dateien im Ordner und in
+          Unterordnern. Steht das Tempo im Dateinamen (z. B. „Rheinufer_10,5kmh.mp4“), wird es übernommen.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="NAS (Name oder IP)" hint="Auch „smb://nas/freigabe/ordner“ zum Einfügen.">
+            <input value={form.server} onChange={(e) => set({ server: e.target.value })} placeholder="nas.local" className={inputClass} />
+          </Field>
+          <Field label="Freigabe">
+            <input value={form.share} onChange={(e) => set({ share: e.target.value })} placeholder="video" className={inputClass} />
+          </Field>
+          <Field label="Ordner in der Freigabe (optional)">
+            <input value={form.folder} onChange={(e) => set({ folder: e.target.value })} placeholder="Laufen" className={inputClass} />
+          </Field>
+          <Field label="Port">
+            <input
+              value={form.port}
+              onChange={(e) => set({ port: Number(e.target.value) || 445 })}
+              inputMode="numeric"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Benutzer" hint="Am besten ein eigener NAS-Benutzer mit Nur-Lese-Rechten.">
+            <input value={form.username} onChange={(e) => set({ username: e.target.value })} autoComplete="off" className={inputClass} />
+          </Field>
+          <Field label="Passwort" hint={form.password_set ? 'Gespeichert. Leer lassen, um es zu behalten.' : undefined}>
+            <input
+              type="password"
+              value={form.password}
+              onChange={(e) => set({ password: e.target.value })}
+              placeholder={form.password_set ? '••••••••' : ''}
+              autoComplete="new-password"
+              className={inputClass}
+            />
+          </Field>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={saveSource}
+            disabled={busy !== null}
+            className="inline-flex items-center gap-2 rounded-xl bg-row px-4 py-2.5 text-sm font-semibold text-ink hover:bg-cyan-300 disabled:opacity-50"
+          >
+            {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Speichern
+          </button>
+          <button
+            onClick={test}
+            disabled={busy !== null || !form.server}
+            className="inline-flex items-center gap-2 rounded-xl border border-line bg-panel-2 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {busy === 'test' && <Loader2 className="h-4 w-4 animate-spin" />} Verbindung testen
           </button>
           {message && <span className={clsx('text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
         </div>

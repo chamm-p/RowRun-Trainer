@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   FastForward,
   Flame,
   Gauge,
@@ -40,6 +42,9 @@ import {
   type Workout,
 } from '../data/workouts'
 import { ADJUST_RANGE, ADJUST_STEP, useLive, type DeviceLive } from '../live/store'
+import { unlockAudio } from '../live/sound'
+import { ModeSwitch, PendingBanner, TreadmillControl } from '../components/TreadmillControl'
+import { usePrefs } from '../store/prefs'
 import type { DeviceKind } from '../live/types'
 import { fmtKm, fmtMeters, fmtMinutes, fmtPace500, fmtPaceKm, fmtSpeed, fmtTime } from '../lib/format'
 import { THEME, kindFromPath } from '../lib/theme'
@@ -47,7 +52,7 @@ import { hrZone } from '../lib/zones'
 import { useHistory } from '../store/history'
 import type { PlanSession } from '../store/plan'
 import { fmtLevel, useProfile } from '../store/profile'
-import { useVideoChoice, useVideos } from '../store/videos'
+import { streamUrl, useVideoChoice, useVideos } from '../store/videos'
 import { VideoPicker } from '../components/VideoPicker'
 import { VideoPlayer } from '../components/VideoPlayer'
 
@@ -113,7 +118,10 @@ function LiveFor({ kind }: { kind: DeviceKind }) {
           ) : (
             <PreStart kind={kind} workout={workout} dev={dev} />
           ))}
-        {(dev.phase === 'running' || dev.phase === 'paused') && <Running kind={kind} workout={workout} dev={dev} />}
+        {(dev.phase === 'countdown' || dev.phase === 'running' || dev.phase === 'paused') && (
+          <Running kind={kind} workout={workout} dev={dev} />
+        )}
+        <AnimatePresence>{dev.phase === 'countdown' && <Countdown kind={kind} dev={dev} />}</AnimatePresence>
         {dev.phase === 'finished' && <Finished kind={kind} workout={workout} dev={dev} />}
       </div>
     </div>
@@ -209,8 +217,91 @@ function AssessmentIntro({ kind }: { kind: DeviceKind }) {
   )
 }
 
+/** Vor dem Start: Soll die App das Laufband steuern? Vorgabe ist „aus“. */
+function ControlChoice() {
+  const control = usePrefs((s) => s.control)
+  const setControl = usePrefs((s) => s.setControl)
+  return (
+    <div className="mt-4 rounded-2xl border border-line bg-panel/80 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-semibold text-white">Laufband steuern</div>
+          <div className="text-sm text-slate-400">
+            {control === 'off'
+              ? 'Aus: Du stellst Tempo und Steigung am Laufband selbst ein.'
+              : control === 'auto'
+                ? 'Automatik: Die App stellt Tempo und Steigung nach Plan ein und kündigt jede Änderung 3 s vorher an.'
+                : 'Manuell: Tempo und Steigung über die Tasten in der App.'}
+          </div>
+        </div>
+        <ModeSwitch value={control} onChange={setControl} />
+      </div>
+    </div>
+  )
+}
+
+/** 5-Sekunden-Countdown vor dem Start, mit Ton. */
+function Countdown({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
+  const reset = useLive((s) => s.reset)
+  const theme = THEME[kind]
+  const n = dev.countdown ?? 0
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: { duration: 0.4 } }}
+      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-ink/85 backdrop-blur-md"
+    >
+      <div className="text-sm font-semibold uppercase tracking-[0.3em] text-slate-400">Gleich geht’s los</div>
+      <div className="relative mt-4 flex h-64 w-64 items-center justify-center">
+        <svg viewBox="0 0 100 100" className="absolute inset-0 -rotate-90">
+          <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="4" />
+          <motion.circle
+            key={n}
+            cx="50"
+            cy="50"
+            r="46"
+            fill="none"
+            stroke={theme.hex}
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray={289}
+            initial={{ strokeDashoffset: 0 }}
+            animate={{ strokeDashoffset: 289 }}
+            transition={{ duration: 1, ease: 'linear' }}
+          />
+        </svg>
+        <AnimatePresence mode="popLayout">
+          <motion.span
+            key={n}
+            initial={{ scale: 1.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.5, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 260, damping: 18 }}
+            className="text-[9rem] font-bold leading-none tabular-nums text-white"
+          >
+            {n}
+          </motion.span>
+        </AnimatePresence>
+      </div>
+      {dev.control.mode !== 'off' && dev.control.target && (
+        <div className="mt-6 text-slate-300">
+          Laufband startet mit {fmtSpeed(dev.control.target.speed)} km/h · {fmtSpeed(dev.control.target.incline)} %
+        </div>
+      )}
+      <button
+        onClick={() => reset(kind)}
+        className="mt-8 rounded-xl border border-line bg-panel-2 px-5 py-2.5 text-sm font-semibold text-slate-300"
+      >
+        Abbrechen
+      </button>
+    </motion.div>
+  )
+}
+
 function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
   const start = useLive((s) => s.start)
+  const control = usePrefs((s) => s.control)
   const theme = THEME[kind]
   const multi = (workout.partsTotal ?? 1) > 1
   return (
@@ -247,14 +338,18 @@ function PreStart({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
       )}
 
       {kind === 'pm5' && <DamperHint workout={workout} />}
-      <VideoPicker kind={kind} />
+      {kind === 'myrun' && <ControlChoice />}
+      {kind === 'myrun' && <VideoPicker />}
 
       <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-sm text-amber-200/90">
         Bridge <b>{dev.status.bridge}</b> ist noch nicht verbunden – das Training wird simuliert.
       </div>
 
       <button
-        onClick={() => start(kind, workout)}
+        onClick={() => {
+          unlockAudio()
+          start(kind, workout, { control })
+        }}
         className={clsx(
           'mt-6 flex w-full items-center justify-center gap-3 rounded-2xl py-5 text-xl font-bold shadow-lg transition active:scale-[0.99]',
           theme.button,
@@ -331,7 +426,7 @@ function useWakeLock(active: boolean) {
   }, [active])
 }
 
-/** Stufe der laufenden Einheit: leichter/härter in 5-%-Schritten, fließt danach in den Plan ein. */
+/** Stufe der laufenden Einheit: leichter/härter in 10-%-Schritten (Laufen ca. 1 km/h), fließt danach in den Plan ein. */
 function LevelControl({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
   const adjustLevel = useLive((s) => s.adjustLevel)
   const pct = dev.adjust.length ? dev.adjust[dev.adjust.length - 1].pct : 0
@@ -371,7 +466,9 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
   const stop = useLive((s) => s.stop)
   const maxHr = useProfile((s) => s.profile?.max_hr_effective)
   const [confirmStop, setConfirmStop] = useState(false)
-  useWakeLock(dev.phase === 'running')
+  const { showRace, showVideo, toggleRace, toggleVideo } = usePrefs()
+  const videoId = useVideoChoice((s) => s.videoId)
+  useWakeLock(dev.phase !== 'paused')
 
   useEffect(() => {
     if (!confirmStop) return
@@ -392,14 +489,23 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
   const recent = dev.samples.slice(-240)
   const soon = next && pos.remaining <= 5
   const test = workout.assessment
+  const overCeiling = !!workout.hrMax && (cur?.hr ?? 0) > workout.hrMax
 
   const hrMetric = (
     <Metric
       label="Puls"
       value={cur?.hr ?? '–'}
       unit="bpm"
-      color={zone?.color}
-      sub={zone ? `Zone ${zone.zone} · ${zone.label}` : 'kein Pulssensor'}
+      color={overCeiling ? '#fb7185' : zone?.color}
+      sub={
+        overCeiling
+          ? `über ${workout.hrMax} – etwas langsamer`
+          : workout.hrMax
+            ? `ruhig bleiben: höchstens ${workout.hrMax}`
+            : zone
+              ? `Zone ${zone.zone} · ${zone.label}`
+              : 'kein Pulssensor'
+      }
       icon={<Heart className="h-4 w-4 animate-pulse text-rose-400" />}
     />
   )
@@ -456,7 +562,7 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
       </>
     )
 
-  const race = test ? (
+  const raceContent = test ? (
     <Card>
       <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Einschätzungstest</div>
       <div className="mt-1 text-lg font-semibold text-white">
@@ -477,12 +583,20 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
       paused={dev.phase === 'paused'}
     />
   )
+  const race = showRace ? raceContent : null
+  const hasVideo = kind === 'myrun' && !!videoId
 
   return (
     <div className="mt-5 pb-24 md:pb-0">
       <div className="grid gap-4 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">
-          <TrainingVideo kind={kind} dev={dev} />
+          <div className="flex flex-wrap gap-2">
+            {hasVideo && <PanelToggle on={showVideo} onClick={toggleVideo} label="Video" />}
+            <PanelToggle on={showRace} onClick={toggleRace} label={test ? 'Hinweis' : 'Pacemaker'} />
+          </div>
+          {hasVideo && showVideo && (
+            <TrainingVideo dev={dev} workout={workout} hrColor={overCeiling ? '#fb7185' : zone?.color} />
+          )}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">{metrics}</div>
 
           {/* iPhone/iPad hochkant: Rennen direkt unter den Werten */}
@@ -516,6 +630,8 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
             )}
             <StepBar workout={workout} progress={t / total} className="mt-4 h-8" />
           </Card>
+
+          {kind === 'myrun' && <TreadmillControl dev={dev} />}
 
           {!test && <LevelControl kind={kind} dev={dev} />}
         </div>
@@ -564,10 +680,11 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
       {/* Steuerung: auf dem iPhone unten fixiert */}
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-ink/90 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl md:static md:mt-5 md:border-0 md:bg-transparent md:p-0">
         <div className="mx-auto flex max-w-7xl gap-3">
-          {dev.phase === 'running' ? (
+          {dev.phase !== 'paused' ? (
             <button
               onClick={() => pause(kind)}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
+              disabled={dev.phase === 'countdown'}
+              className="disabled:opacity-40 flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
             >
               <Pause className="h-5 w-5" /> Pause
             </button>
@@ -594,34 +711,114 @@ function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; d
   )
 }
 
-/** Gewähltes YouTube-Video: läuft nur bei Bewegung, beim Laufen im Verhältnis zum Tempo im Video. */
-function TrainingVideo({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
-  const choice = useVideoChoice((s) => s.choice[kind])
-  const { videos, loaded, load, update } = useVideos()
+function PanelToggle({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={clsx(
+        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition',
+        on ? 'border-line bg-panel-2 text-slate-200' : 'border-dashed border-line text-slate-500',
+      )}
+    >
+      {on ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+      {label} {on ? 'ausblenden' : 'einblenden'}
+    </button>
+  )
+}
+
+/** Werte und Bedienung als Einblendung über dem Vollbild-Video. */
+function VideoHud({ dev, workout, hrColor }: { dev: DeviceLive; workout: Workout; hrColor?: string }) {
+  const pause = useLive((s) => s.pause)
+  const resume = useLive((s) => s.resume)
+  const setMode = useLive((s) => s.setControlMode)
+  const cur = dev.current
+  const t = cur?.t ?? 0
+  const total = workoutDuration(workout)
+  const step = scaleStep('myrun', stepAt(workout, t).step, pctAt(dev.adjust, t))
+  const values: { label: string; value: string; unit?: string; color?: string; sub?: string }[] = [
+    { label: 'Puls', value: cur?.hr != null ? String(cur.hr) : '–', color: hrColor, sub: workout.hrMax ? `max ${workout.hrMax}` : undefined },
+    { label: 'Tempo', value: fmtSpeed(cur?.speed_kmh), unit: 'km/h', sub: step.free ? undefined : `Ziel ${fmtSpeed(step.speed_kmh)}` },
+    { label: 'Steigung', value: fmtSpeed(cur?.incline_pct ?? 0), unit: '%', sub: step.free ? undefined : `Ziel ${fmtSpeed(step.incline_pct ?? 0)}` },
+    { label: 'Distanz', value: fmtKm(cur?.distance_m ?? 0) },
+    { label: 'Noch', value: fmtTime(Math.max(0, total - t)) },
+    { label: 'kcal', value: String(Math.round(cur?.calories ?? 0)) },
+  ]
+  return (
+    <div className="pointer-events-auto absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-16 md:px-8">
+      <div className="mx-auto max-w-6xl space-y-4">
+        <div className="flex justify-center">
+          <PendingBanner dev={dev} dark />
+        </div>
+        <div className="grid grid-cols-3 gap-x-4 gap-y-3 md:grid-cols-6">
+          {values.map((v) => (
+            <div key={v.label} className="text-center">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60">{v.label}</div>
+              <div className="text-3xl font-semibold leading-tight tabular-nums text-white md:text-5xl" style={v.color ? { color: v.color } : undefined}>
+                {v.value}
+                {v.unit && <span className="ml-1 text-sm font-medium text-white/50">{v.unit}</span>}
+              </div>
+              {v.sub && <div className="text-[11px] text-white/50">{v.sub}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-4">
+          {dev.control.mode === 'off' ? (
+            <div className="flex flex-wrap items-center justify-center gap-3 text-sm text-white/70">
+              Laufband steuern: <ModeSwitch value="off" onChange={(m) => setMode('myrun', m)} dark />
+            </div>
+          ) : (
+            <TreadmillControl dev={dev} compact />
+          )}
+          {dev.phase === 'paused' ? (
+            <button
+              onClick={() => resume('myrun')}
+              className="flex h-14 items-center gap-2 rounded-2xl bg-run px-5 font-bold text-ink"
+            >
+              <Play className="h-5 w-5 fill-current" /> Weiter
+            </button>
+          ) : (
+            <button
+              onClick={() => pause('myrun')}
+              disabled={dev.phase === 'countdown'}
+              className="flex h-14 items-center gap-2 rounded-2xl bg-white/15 px-5 font-bold text-white backdrop-blur disabled:opacity-40"
+            >
+              <Pause className="h-5 w-5" /> Pause
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Laufvideo von der NAS: läuft nur bei Bewegung, im Verhältnis zum Tempo im Video, am Ende von vorn. */
+function TrainingVideo({ dev, workout, hrColor }: { dev: DeviceLive; workout: Workout; hrColor?: string }) {
+  const videoId = useVideoChoice((s) => s.videoId)
+  const { videos, loaded, load, update, mediaToken } = useVideos()
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
     if (!loaded) load().catch(() => {})
   }, [loaded, load])
-  const video = videos.find((v) => v.id === choice && v.kind === kind)
+  const video = videos.find((v) => v.id === videoId)
   if (!video) return null
 
   const speed = dev.current?.speed_kmh ?? 0
-  const moving = dev.phase === 'running' && (kind === 'pm5' ? (dev.current?.spm ?? 0) > 0 || !dev.current : speed > 0.5)
-  const rate = kind === 'myrun' ? speed / video.base_speed_kmh : 1
+  const moving = dev.phase === 'running' && speed > 0.5
+  const rate = speed / video.base_speed_kmh
 
   return (
     <VideoPlayer
-      youtubeId={video.youtube_id}
+      src={streamUrl(video.id, mediaToken)}
       start={video.position_s}
       playing={moving}
       rate={rate}
+      expanded={expanded}
+      onToggleExpand={() => setExpanded((e) => !e)}
       onProgress={(pos, dur) => {
-        // Am Ende wieder von vorn beginnen
-        const position = dur && pos > dur - 15 ? 0 : Math.round(pos)
-        update(video.id, { position_s: position, duration_s: dur || null }).catch(() => {})
+        update(video.id, { position_s: Math.round(pos), duration_s: dur ? Math.round(dur) : null }).catch(() => {})
       }}
-      onTitle={(title) => {
-        if (video.title === 'YouTube-Video' && title) update(video.id, { title: title.slice(0, 200) }).catch(() => {})
-      }}
+      overlay={<VideoHud dev={dev} workout={workout} hrColor={hrColor} />}
     />
   )
 }
@@ -927,7 +1124,10 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         </button>
         {!workout.planSessionId && (
           <button
-            onClick={() => start(kind, workout)}
+            onClick={() => {
+              unlockAudio()
+              start(kind, workout, { control: usePrefs.getState().control })
+            }}
             className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
           >
             <RotateCcw className="h-4 w-4" /> Nochmal

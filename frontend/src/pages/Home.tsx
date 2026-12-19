@@ -28,6 +28,7 @@ function weekStats(sessions: SessionSummary[]) {
     rowM: week.filter((s) => s.kind === 'pm5').reduce((a, s) => a + s.distance_m, 0),
     runM: week.filter((s) => s.kind === 'myrun').reduce((a, s) => a + s.distance_m, 0),
     time: week.reduce((a, s) => a + s.duration_s, 0),
+    kcal: week.reduce((a, s) => a + (s.calories ?? 0), 0),
   }
 }
 
@@ -104,7 +105,7 @@ export default function Home() {
         <SectionTitle>Diese Woche</SectionTitle>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile label="Einheiten" value={week.count} />
-          <StatTile label="Trainingszeit" value={fmtTime(week.time)} />
+          <StatTile label="Trainingszeit" value={fmtTime(week.time)} sub={`ca. ${Math.round(week.kcal)} kcal`} />
           <StatTile label="Gerudert" value={fmtKm(week.rowM, 1)} />
           <StatTile
             label="Gelaufen"
