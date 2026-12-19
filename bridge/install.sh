@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Richtet zulu-bridge auf einem Raspberry Pi ein (venv, config.yaml, systemd-Dienst).
 #
-#   ~/rowrun/bridge/install.sh pm5 mein-mac.local
-#   ~/rowrun/bridge/install.sh myrun mein-mac.local
+#   ~/rowrun/bridge/install.sh pm5 https://rowrun.example.org     (über den Reverse-Proxy, empfohlen)
+#   ~/rowrun/bridge/install.sh myrun mein-mac.local                (direkt, Port 1883)
 #
 # Das Bridge-Passwort wird abgefragt (steht in der Web-App unter Einstellungen → Geräte).
-# Erneut ausführen ist harmlos: Pakete werden aktualisiert, eine vorhandene config.yaml bleibt.
+# Erneut ausführen ist harmlos: Pakete werden aktualisiert, in einer vorhandenen config.yaml
+# wird nur der Server ersetzt.
 set -euo pipefail
 
 DEVICE="${1:-}"
 SERVER="${2:-}"
 if [[ "$DEVICE" != "pm5" && "$DEVICE" != "myrun" ]] || [[ -z "$SERVER" ]]; then
-  echo "Aufruf: $0 pm5|myrun <mac-adresse, z. B. mein-mac.local>" >&2
+  echo "Aufruf: $0 pm5|myrun <server>   z. B. https://rowrun.example.org oder mein-mac.local" >&2
   exit 1
 fi
 
@@ -33,7 +34,9 @@ echo "▶ Python-Umgebung"
 "$STATE/venv/bin/pip" install -q -r "$REPO/bridge/requirements.txt"
 
 if [[ -f "$STATE/config.yaml" ]]; then
-  echo "▶ config.yaml ist schon da, bleibt unverändert ($STATE/config.yaml)"
+  # Passwort und übrige Einstellungen bleiben, nur der Server wird übernommen
+  sed -i "s|^server:.*|server: $SERVER|" "$STATE/config.yaml"
+  echo "▶ config.yaml ist schon da, Server auf $SERVER gesetzt ($STATE/config.yaml)"
 else
   read -r -s -p "Bridge-Passwort (aus der Web-App): " PASSWORD
   echo

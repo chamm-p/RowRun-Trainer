@@ -200,8 +200,10 @@ export function DevicesSection({ isAdmin }: { isAdmin: boolean }) {
             <div className="text-sm font-semibold text-white">Zugang für die Pis</div>
             <p className="text-xs leading-relaxed text-slate-500">
               Auf dem Pi: <code className="text-slate-300">~/rowrun/bridge/install.sh pm5 {setup.server}</code> (bzw.{' '}
-              <code className="text-slate-300">myrun</code>) und dieses Passwort eingeben. Port {setup.port} muss im Heimnetz
-              erreichbar sein.
+              <code className="text-slate-300">myrun</code>) und dieses Passwort eingeben.{' '}
+              {setup.server.startsWith('https://')
+                ? 'Die Pis verbinden sich über den Reverse-Proxy (WebSocket-Unterstützung muss dort an sein).'
+                : `Port ${setup.port} muss im Heimnetz erreichbar sein.`}
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               <CopyRow label="Server" value={setup.server} />

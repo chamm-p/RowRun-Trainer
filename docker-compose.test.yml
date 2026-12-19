@@ -40,12 +40,14 @@ services:
     working_dir: /bridge
     environment:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    # Der Ruderer geht über WebSocket durch den Frontend-Proxy (/mqtt), wie die Pis hinter NPM;
+    # der Läufer direkt über TCP 1883. So sind beide Wege getestet.
     command:
       - sh
       - -c
       - >
         pip install -q aiomqtt PyYAML &&
-        printf 'server: mosquitto\ndevice: pm5\nname: sim-rower\nsimulate: true\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
+        printf 'server: ${SIM_ROWER_SERVER:-http://frontend:5173}\ndevice: pm5\nname: sim-rower\nsimulate: true\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
         awk '$$1=="bridge"{print $$2}' /mqtt-auth/credentials > /mqtt-auth-bridge &&
         python -m zulu_bridge --config /tmp/config.yaml
     volumes:
@@ -61,6 +63,6 @@ services:
       - -c
       - >
         pip install -q aiomqtt PyYAML &&
-        printf 'server: mosquitto\ndevice: myrun\nname: sim-runner\nsimulate: true\nmax_speed_kmh: 18\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
+        printf 'server: ${SIM_RUNNER_SERVER:-mosquitto}\ndevice: myrun\nname: sim-runner\nsimulate: true\nmax_speed_kmh: 18\npassword_file: /mqtt-auth-bridge\n' > /tmp/config.yaml &&
         awk '$$1=="bridge"{print $$2}' /mqtt-auth/credentials > /mqtt-auth-bridge &&
         python -m zulu_bridge --config /tmp/config.yaml

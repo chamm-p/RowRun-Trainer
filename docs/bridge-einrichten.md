@@ -16,10 +16,15 @@ Voraussetzung: Der Pi ist wie in [phase0-pi-setup.md](phase0-pi-setup.md) Abschn
    ```bash
    docker compose up -d --build
    ```
-2. Die macOS-Firewall muss eingehende Verbindungen für Docker erlauben (Port 1883).
-3. In der Web-App unter **Einstellungen → Geräte** stehen der Servername und das
-   **Bridge-Passwort** (nur für Admins sichtbar). Ist dort `<mac-name>.local` angegeben, die App
-   einmal über `http://<mac-name>.local:5173` öffnen; dann steht der richtige Name da.
+2. Im Nginx Proxy Manager beim Proxy-Host der App **Websockets Support** einschalten. Die Pis
+   verbinden sich dann über `https://<domain>/mqtt` (MQTT über WebSocket, TLS vom Proxy).
+   Port 1883 muss dafür nicht offen sein.
+3. In der Web-App unter **Einstellungen → Geräte** stehen der Server und das
+   **Bridge-Passwort** (nur für Admins sichtbar). Die App über die Domain öffnen, dann steht dort
+   `https://<domain>`.
+
+Ohne Reverse-Proxy geht es auch direkt: Server `<mac-name>.local`, dann muss die macOS-Firewall
+eingehende Verbindungen für Docker auf Port 1883 erlauben.
 
 ## 2. Bridge installieren (auf dem Pi)
 
@@ -32,7 +37,7 @@ git clone https://github.com/chamm-p/RowRun-Trainer.git ~/rowrun
 Installieren, auf dem Ruder-Pi mit `pm5`, auf dem Lauf-Pi mit `myrun`. Das Passwort wird abgefragt:
 
 ```bash
-~/rowrun/bridge/install.sh pm5 mein-mac.local
+~/rowrun/bridge/install.sh pm5 https://rowrun.example.org
 ```
 
 Das Skript legt eine Python-Umgebung unter `~/.zulu-bridge/venv` an, schreibt
@@ -81,16 +86,18 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
 git -C ~/rowrun pull
 ```
 ```bash
-~/rowrun/bridge/install.sh pm5 mein-mac.local
+~/rowrun/bridge/install.sh pm5 https://rowrun.example.org
 ```
 
-(`config.yaml` bleibt dabei erhalten.)
+(In `config.yaml` wird nur der Server ersetzt, das Passwort bleibt.)
 
 ## Probleme
 
 | Symptom | Ursache / Lösung |
 |---|---|
-| Protokoll: „MQTT getrennt: … Connection refused“ | Mac nicht erreichbar, Firewall, falscher Servername in `~/.zulu-bridge/config.yaml` |
+| Protokoll: „MQTT getrennt: … Connection refused“ | Server nicht erreichbar oder falsch in `~/.zulu-bridge/config.yaml`; bei direkter Verbindung Firewall (1883) |
+| „MQTT getrennt“ mit 400/502 oder „Handshake“ | Im Proxy-Host ist Websockets Support aus, oder der Stack läuft nicht |
+| „certificate verify failed“ | Zertifikat der Domain ungültig oder Uhrzeit des Pi falsch (`timedatectl`) |
 | „Not authorized“ | Passwort falsch oder in der App neu erzeugt: in `config.yaml` eintragen, `sudo systemctl restart zulu-bridge` |
 | Bridge sucht dauerhaft | Gerät aus oder mit anderer App verbunden; in der App **Neu suchen** |
 | Puls fehlt | Übertragung an der Uhr läuft nicht oder Sensor ist schon mit einem anderen Empfänger verbunden |

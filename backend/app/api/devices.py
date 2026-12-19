@@ -44,7 +44,10 @@ def _server_hint(request: Request) -> str:
     host = host.strip().split(":")[0]
     if not host or host in ("localhost", "127.0.0.1", "backend"):
         return "<mac-name>.local"
-    return host
+    # Aufruf über eine Domain (Reverse-Proxy): die Pis verbinden sich per wss://<domain>/mqtt
+    if host.endswith(".local") or host.replace(".", "").isdigit() or "." not in host:
+        return host
+    return f"https://{host}"
 
 
 @router.get("/devices/setup")

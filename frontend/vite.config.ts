@@ -17,6 +17,8 @@ export default defineConfig({
       // changeOrigin: false lässt den Host stehen (Erkennung der öffentlichen Adresse).
       // ws: auch den WebSocket /api/ws (Live-Daten der Bridges) weiterleiten.
       '/api': { target: process.env.BACKEND_URL ?? 'http://localhost:8000', changeOrigin: false, xfwd: true, ws: true },
+      // MQTT über WebSocket für die Bridges (Pi → https://<domain>/mqtt → Mosquitto).
+      '/mqtt': { target: process.env.MQTT_WS_URL ?? 'http://localhost:9001', ws: true },
     },
   },
 })

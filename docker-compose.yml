@@ -61,6 +61,7 @@ services:
     environment:
       VITE_POLL: "1"
       BACKEND_URL: http://backend:8000
+      MQTT_WS_URL: http://mosquitto:9001
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
     volumes:

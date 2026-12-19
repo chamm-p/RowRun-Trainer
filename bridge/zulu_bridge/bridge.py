@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import ssl
 import time
 from typing import Any
 
@@ -109,9 +110,12 @@ class Bridge:
                 async with aiomqtt.Client(
                     self.cfg.server, port=self.cfg.port, username=self.cfg.user, password=self.cfg.password,
                     identifier=f"zulu-bridge-{self.cfg.name}", will=will, keepalive=15,
+                    transport=self.cfg.transport,
+                    websocket_path=self.cfg.ws_path if self.cfg.transport == "websockets" else None,
+                    tls_context=ssl.create_default_context() if self.cfg.tls else None,
                 ) as client:
                     self.client = client
-                    log.info("MQTT verbunden mit %s:%d", self.cfg.server, self.cfg.port)
+                    log.info("MQTT verbunden mit %s", self.cfg.describe())
                     await client.subscribe(f"{self.topic}/cmd", qos=1)
                     self.status_changed()
                     async for msg in client.messages:
