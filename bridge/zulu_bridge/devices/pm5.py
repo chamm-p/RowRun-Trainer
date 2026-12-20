@@ -38,6 +38,8 @@ class PM5(Driver):
                 if s["elapsed_s"] != last["elapsed"]:
                     last["elapsed"], last["changed"] = s["elapsed_s"], time.monotonic()
                 last["rowing"] = s["rowing_state"] != 0
+                if not idle():
+                    self.bridge.touch()  # es wird gerudert: nicht wegen Leerlauf trennen
                 self.bridge.update({
                     "elapsed_s": s["elapsed_s"], "distance_m": s["distance_m"],
                     "workout_state": s["workout_state"], "rowing_state": s["rowing_state"],

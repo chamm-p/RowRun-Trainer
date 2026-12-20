@@ -172,7 +172,7 @@ function DeviceCard({ kind, live }: { kind: DeviceKind; live: DeviceLive }) {
                 : bridge.state === 'paused'
                   ? `Bridge ${bridge.bridge} pausiert`
                   : bridge.state === 'standby'
-                    ? 'Laufband ruht'
+                    ? `${bridge.kind === 'pm5' ? 'PM5' : 'Laufband'} ruht`
                   : `Bridge ${bridge.bridge} sucht das Gerät`}
               {bridge.simulated ? ' · Simulation' : ''}
             </span>

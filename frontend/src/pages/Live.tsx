@@ -77,9 +77,9 @@ function LiveFor({ kind }: { kind: DeviceKind }) {
   const requested = useRequestedWorkout(kind)
   const workout =
     (dev.phase === 'idle' ? requested.workout : dev.workout) ?? workoutById(DEFAULT_WORKOUT[kind])!
-  // Laufband: Solange diese Seite offen ist, soll die Bridge verbunden bleiben. Sonst trennt sie
-  // nach 1 min Leerlauf, damit die MyRun in den Standby gehen kann.
-  const keepAwake = kind === 'myrun' && dev.phase !== 'finished'
+  // Solange diese Seite offen ist, soll die Bridge verbunden bleiben. Sonst trennt sie
+  // nach 1 min Leerlauf, damit Laufband und PM5 einschlafen können.
+  const keepAwake = dev.phase !== 'finished'
   useEffect(() => {
     if (!keepAwake) return
     wakeBridge(kind)
@@ -169,7 +169,7 @@ function DeviceState({ kind, bridge, ready }: { kind: DeviceKind; bridge: Bridge
       bridge.state === 'paused'
         ? `Bridge pausiert – ${device} wird simuliert`
         : bridge.state === 'standby'
-          ? 'Laufband ruht – wird gleich verbunden'
+          ? `${kind === 'pm5' ? 'PM5' : 'Laufband'} ruht – wird gleich verbunden`
           : kind === 'pm5'
             ? 'Suche PM5 – Taste drücken'
             : 'Suche Laufband – einschalten'

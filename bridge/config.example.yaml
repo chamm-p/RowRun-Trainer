@@ -14,5 +14,5 @@ password: ""
 # Optional
 # name: zulu-rower        # Standard: Hostname des Pi
 # max_speed_kmh: 16       # Laufband: Obergrenze dieser Bridge, zusätzlich zur Grenze im Profil
-# idle_disconnect_s: 60   # Laufband: nach 60 s Leerlauf trennen, damit es in den Standby geht (0 = nie)
+# idle_disconnect_s: 60   # nach 60 s Leerlauf trennen: Laufband geht in den Standby, PM5 schont die Batterie (0 = nie)
 # simulate: false         # true = ohne Bluetooth, simulierte Werte (zum Testen)

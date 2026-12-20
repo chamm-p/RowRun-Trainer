@@ -34,7 +34,7 @@ class Config:
     password: str
     max_speed_kmh: float  # Obergrenze der Bridge, gilt zusätzlich zur Grenze im Profil
     simulate: bool  # ohne Bluetooth, für Tests am Mac
-    idle_disconnect_s: float  # Laufband: nach so langem Leerlauf trennen, damit es in den Standby geht (0 = nie)
+    idle_disconnect_s: float  # nach so langem Leerlauf trennen: Laufband geht in den Standby, PM5 schont die Batterie (0 = nie)
     state_dir: Path
 
     def describe(self) -> str:

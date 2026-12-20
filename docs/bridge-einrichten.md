@@ -67,6 +67,9 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   sonst wird wie bisher simuliert.
 - **PM5:** Die Bridge belegt die einzige Bluetooth-Verbindung des PM5. Für ErgData oder Zwift
   unter Einstellungen → Geräte **Pausieren**, danach **Fortsetzen**.
+  Batterie: Solange die Bridge verbunden ist, bleibt der PM5 wach. Nach 60 s ohne Rudern (und ohne
+  offene Trainingsseite) trennt die Bridge deshalb und verbindet erst wieder, wenn du den PM5 neu
+  einschaltest (Taste drücken, nachdem er aus war) oder ein Rudertraining in der App öffnest.
 - **MyRun:** Die Steuerung (Manuell/Automatik) läuft über FTMS mit dem Technogym-Ablauf
   (getestet mit MyRun DCKA, Ablauf nach [myrun_diagnostics](https://github.com/kmoellenhoff/myrun_diagnostics)).
   Start am Laufband (Taste grün → rot) startet die gewählte Einheit in der App ohne Countdown.

@@ -26,7 +26,7 @@ from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.1.0"
+VERSION = "0.3.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -179,11 +179,14 @@ class Bridge:
             if self.resting:
                 self.state = "standby"
                 self.status_changed()
-                try:
-                    await asyncio.wait_for(self._wake.wait(), timeout=REST_S)
-                    log.info("Von der App geweckt – suche Gerät")
-                except asyncio.TimeoutError:
-                    pass
+                if self.cfg.device == "pm5":
+                    await self._rest_pm5()
+                else:
+                    try:
+                        await asyncio.wait_for(self._wake.wait(), timeout=REST_S)
+                        log.info("Von der App geweckt – suche Gerät")
+                    except asyncio.TimeoutError:
+                        pass
                 self.resting = False
                 continue
             self.state = "searching"
@@ -259,16 +262,39 @@ class Bridge:
                 sensors = []
         await self.publish("scan", {"request": request, "sensors": sensors}, qos=1)
 
+    async def _rest_pm5(self) -> None:
+        """PM5 ruht: Nicht von selbst neu verbinden – jede Verbindung hält ihn wach und leert die Batterie.
+        Weiter geht es erst, wenn die App ihn braucht oder er neu eingeschaltet wurde
+        (zwischendurch nicht mehr zu sehen, jetzt wieder da)."""
+        gone = False
+        while not self._wake.is_set():
+            try:
+                found = await self.discovery.find()
+            except Exception as e:  # noqa: BLE001
+                log.warning("PM5-Suche im Ruhemodus: %s", e)
+                found = None
+            if found is None:
+                gone = True
+            elif gone:
+                log.info("PM5 wieder eingeschaltet – verbinde")
+                return
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                pass
+        log.info("Von der App geweckt – verbinde PM5")
+
     async def idle_loop(self) -> None:
-        """Laufband im Leerlauf trennen, damit es in den Standby gehen kann."""
+        """Im Leerlauf trennen: Laufband darf in den Standby, der PM5 schont seine Batterie."""
         limit = self.cfg.idle_disconnect_s
-        if self.cfg.device != "myrun" or self.cfg.simulate or not limit:
+        if self.cfg.simulate or not limit:
             return
         while True:
             await asyncio.sleep(5)
             if not self.connected or self.resting or time.monotonic() - self.last_activity < limit:
                 continue
-            log.info("Laufband %.0f s im Leerlauf – Verbindung getrennt, damit es in den Standby gehen kann", limit)
+            what = "PM5" if self.cfg.device == "pm5" else "Laufband"
+            log.info("%s %.0f s im Leerlauf – Verbindung getrennt, damit es in den Standby gehen kann", what, limit)
             self._wake.clear()
             self.resting = True
             await self.driver.disconnect()

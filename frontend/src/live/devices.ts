@@ -10,7 +10,7 @@ export interface BridgeView {
   bridge: string
   kind: DeviceKind
   online: boolean
-  state: 'offline' | 'searching' | 'connected' | 'paused' | 'standby' // standby: Laufband getrennt, damit es einschläft
+  state: 'offline' | 'searching' | 'connected' | 'paused' | 'standby' // standby: im Leerlauf getrennt, damit das Gerät einschläft
   simulated: boolean
   device: { name: string; address: string; rssi: number | null } | null
   control: boolean
