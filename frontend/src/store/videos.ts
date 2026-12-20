@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { api } from '../auth/api'
+import type { DeviceKind } from '../live/types'
 
-/** Laufvideo aus dem freigegebenen NAS-Ordner. */
+/** Trainingsvideo aus dem freigegebenen NAS-Ordner (Laufen oder Rudern). */
 export interface Video {
   id: string
   name: string
@@ -55,7 +56,18 @@ export function streamUrl(id: string, token: string | null): string {
   return `/api/videos/${id}/stream?t=${encodeURIComponent(token ?? '')}`
 }
 
-/** Gewähltes Laufvideo (null = ohne Video). Bleibt auf dem Gerät gespeichert. */
-export const useVideoChoice = create<{ videoId: string | null; choose: (id: string | null) => void }>()(
-  persist((set) => ({ videoId: null, choose: (videoId) => set({ videoId }) }), { name: 'rowrun-video-choice-v2' }),
+/** Ruder- oder Laufvideo? Ruder-Videos liegen in einem Ordner/mit Namen „Rudern“ bzw. „Row“. */
+export function videoKind(v: Pick<Video, 'path'>): DeviceKind {
+  return /rud|row/i.test(v.path) ? 'pm5' : 'myrun'
+}
+
+/** Gewähltes Video je Gerät (null = ohne Video). Bleibt auf dem Gerät gespeichert. */
+export const useVideoChoice = create<{
+  ids: Partial<Record<DeviceKind, string | null>>
+  choose: (kind: DeviceKind, id: string | null) => void
+}>()(
+  persist(
+    (set) => ({ ids: {}, choose: (kind, id) => set((s) => ({ ids: { ...s.ids, [kind]: id } })) }),
+    { name: 'rowrun-video-choice-v3' },
+  ),
 )

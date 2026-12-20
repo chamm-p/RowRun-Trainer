@@ -17,6 +17,8 @@ interface Props {
   onToggleExpand: () => void
   /** Einblendung im Vollbild (Werte, Steuerung) */
   overlay?: ReactNode
+  /** eingebettet: die ganze Höhe des Elternelements füllen statt 16:9 */
+  fill?: boolean
 }
 
 const MIN_RATE = 0.5
@@ -26,7 +28,7 @@ const MAX_RATE = 2
  * Laufvideo als Kulisse. Ein einziges <video>-Element, das zwischen eingebettet und Vollbild
  * wechselt – so läuft es beim Umschalten ohne Neuladen weiter. Am Ende beginnt es von vorn.
  */
-export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, onToggleExpand, overlay }: Props) {
+export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, onToggleExpand, overlay, fill = false }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [muted, setMuted] = useState(true)
@@ -105,7 +107,7 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
       ref={wrap}
       className={clsx(
         'overflow-hidden bg-black',
-        expanded ? 'fixed inset-0 z-50' : 'relative rounded-2xl border border-line',
+        expanded ? 'fixed inset-0 z-50' : clsx('relative rounded-2xl border border-line', fill && 'h-full'),
       )}
     >
       <video
@@ -117,7 +119,7 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
         preload="auto"
         onLoadedMetadata={onLoaded}
         onError={() => setError('Das Video konnte nicht geladen werden. Ist die NAS erreichbar?')}
-        className={clsx('block w-full bg-black', expanded ? 'h-full object-cover' : 'aspect-video object-cover')}
+        className={clsx('block w-full bg-black object-cover', expanded || fill ? 'h-full' : 'aspect-video')}
       />
 
       {error && (

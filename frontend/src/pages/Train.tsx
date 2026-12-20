@@ -3,16 +3,15 @@ import { ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { StepBar } from '../components/StepBar'
 import { Chip, KindBadge, SectionTitle } from '../components/ui'
-import { WORKOUTS, workoutDuration } from '../data/workouts'
+import { WORKOUTS, workoutById, workoutDuration } from '../data/workouts'
 import { fmtMinutes } from '../lib/format'
 import { INTENSITY_STYLE, THEME } from '../lib/theme'
 
 export default function Train() {
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <header>
         <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">Training</h1>
-        <p className="mt-1 text-slate-400">Einheit auswählen – du trittst gegen den Plan an.</p>
       </header>
 
       <div className="grid gap-8 lg:grid-cols-2">
@@ -24,7 +23,7 @@ export default function Train() {
               </span>
             </SectionTitle>
             <div className="space-y-3">
-              {WORKOUTS.filter((w) => w.kind === kind).map((w, i) => (
+              {WORKOUTS.filter((x) => x.kind === kind).map((x) => workoutById(x.id)!).map((w, i) => (
                 <motion.div
                   key={w.id}
                   initial={{ opacity: 0, y: 10 }}
@@ -39,13 +38,13 @@ export default function Train() {
                       <KindBadge kind={kind} />
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-white">{w.title}</div>
-                        <div className="text-sm text-slate-400">{w.subtitle}</div>
+                        <div className="text-sm text-slate-400">{w.freeSetup ? 'Distanz oder Dauer und Zielpace wählen' : w.subtitle}</div>
                       </div>
                       <ChevronRight className="mt-2 h-5 w-5 text-slate-600 transition group-hover:translate-x-0.5 group-hover:text-slate-300" />
                     </div>
-                    <StepBar workout={w} className="mt-4 h-8" />
+                    {!w.freeSetup && <StepBar workout={w} className="mt-3 h-7" />}
                     <div className="mt-3 flex gap-2">
-                      <Chip className="bg-white/5 text-slate-300">{fmtMinutes(workoutDuration(w))}</Chip>
+                      {!w.freeSetup && <Chip className="bg-white/5 text-slate-300">{fmtMinutes(workoutDuration(w))}</Chip>}
                       <Chip className={INTENSITY_STYLE[w.intensity]}>{w.intensity}</Chip>
                     </div>
                   </Link>

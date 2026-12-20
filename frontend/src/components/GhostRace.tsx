@@ -47,6 +47,9 @@ interface Props {
   finish?: number
   /** Animation anhalten (Pause) */
   paused?: boolean
+  /** knapp: ohne Fußzeile, weniger Rand (Trainingsansicht) */
+  compact?: boolean
+  className?: string
 }
 
 const xFor = (m: number, distance: number, v: View) => v.meX + (m - distance) * v.scale
@@ -228,7 +231,7 @@ function useOvertake(gap: number) {
   return event
 }
 
-export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused = false }: Props) {
+export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused = false, compact = false, className }: Props) {
   const theme = THEME[kind]
   const ahead = gap >= 0
   const close = Math.abs(gap) < 3
@@ -250,20 +253,20 @@ export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused 
   const Figure = row ? Boat : Runner
 
   return (
-    <div className="rounded-2xl border border-line bg-panel/80 p-4">
+    <div className={clsx('rounded-2xl border border-line bg-panel/80', compact ? 'p-2.5' : 'p-4', className)}>
       <div className="flex items-baseline justify-between">
-        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Rennen gegen den Plan</div>
+        <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">{compact ? 'Gegen den Plan' : 'Rennen gegen den Plan'}</div>
         <motion.div
           key={close ? 'close' : ahead ? 'ahead' : 'behind'}
           initial={{ scale: 0.8, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
-          className={clsx('text-2xl font-bold tabular-nums', close ? 'text-slate-200' : ahead ? 'text-good' : 'text-bad')}
+          className={clsx(compact ? 'text-xl' : 'text-2xl', 'font-bold tabular-nums', close ? 'text-slate-200' : ahead ? 'text-good' : 'text-bad')}
         >
           {close ? 'Kopf an Kopf' : `${ahead ? '+' : '−'}${Math.abs(gap).toFixed(0)} m`}
         </motion.div>
       </div>
 
-      <div className={clsx('relative mt-3 overflow-hidden rounded-xl border', row ? 'border-cyan-900/60' : 'border-orange-900/50')}>
+      <div className={clsx('relative overflow-hidden rounded-xl border', compact ? 'mt-1.5' : 'mt-3', row ? 'border-cyan-900/60' : 'border-orange-900/50')}>
         <svg viewBox={`0 0 ${W} 130`} className="block w-full" role="img" aria-label={row ? 'Ruderrennen gegen den Plan' : 'Laufrennen gegen den Plan'}>
           <defs>
             <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
@@ -338,10 +341,10 @@ export function GhostRace({ kind, gap, distance = 0, spm, speed, finish, paused 
           )}
         </AnimatePresence>
       </div>
-      <div className="mt-2 text-center text-xs text-slate-500">
+      {!compact && <div className="mt-2 text-center text-xs text-slate-500">
         {close ? 'Genau im Plan – halte das Tempo!' : ahead ? 'Du liegst vor dem Plan' : 'Der Plan liegt vorne – dranbleiben!'}
         {finish && finish > distance ? ` · noch ${Math.round(finish - distance)} m bis ins Ziel` : ''}
-      </div>
+      </div>}
     </div>
   )
 }

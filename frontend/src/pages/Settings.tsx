@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Copy,
   Film,
+  Footprints,
   Globe,
   HeartPulse,
   House,
@@ -21,6 +22,7 @@ import { api } from '../auth/api'
 import { useAuth, useSetup } from '../auth/store'
 import { useProfile, type Profile } from '../store/profile'
 import { useVideos } from '../store/videos'
+import { useFeatures } from '../store/features'
 import { Card, SectionTitle } from '../components/ui'
 import { inputClass } from './Login'
 import { DevicesSection, HeartRateSection } from './SettingsDevices'
@@ -136,9 +138,44 @@ export default function Settings() {
       <HeartRateSection />
       <DevicesSection isAdmin={isAdmin} />
 
+      {isAdmin && <TrainingFeatures />}
       {isAdmin && <AdminSettings />}
       {isAdmin && <VideoSourceSettings />}
     </div>
+  )
+}
+
+/** Admin: Laufbandsteuerung für alle freigeben oder abschalten. */
+function TrainingFeatures() {
+  const { treadmillControl, loaded, load, setTreadmillControl } = useFeatures()
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!loaded) load()
+  }, [loaded, load])
+  return (
+    <section>
+      <SectionTitle>
+        <span className="inline-flex items-center gap-2">
+          <Footprints className="h-4 w-4" /> Training
+        </span>
+      </SectionTitle>
+      <Card className="flex items-center justify-between gap-4">
+        <div>
+          <div className="font-semibold text-white">Laufband aus der App steuern</div>
+          <div className="text-sm text-slate-400">
+            {treadmillControl ? 'An: Manuell, im Trainingsplan Automatik.' : 'Aus: Tempo und Steigung nur am Gerät.'}
+          </div>
+          {error && <div className="mt-1 text-sm text-rose-300">{error}</div>}
+        </div>
+        <Switch
+          on={treadmillControl}
+          onChange={(v) => {
+            setError(null)
+            setTreadmillControl(v).catch((e: Error) => setError(e.message))
+          }}
+        />
+      </Card>
+    </section>
   )
 }
 

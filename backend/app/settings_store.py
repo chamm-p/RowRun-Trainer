@@ -43,6 +43,11 @@ async def get_public_base_url(db: AsyncSession) -> str:
     return (await get_value(db, "public_base_url", "") or "").rstrip("/")
 
 
+async def get_treadmill_control(db: AsyncSession) -> bool:
+    """Darf die App das Laufband steuern? (Admin-Schalter, Standard: an)"""
+    return bool(await get_value(db, "treadmill_control", True))
+
+
 async def get_local_lan_only(db: AsyncSession) -> bool:
     """Lokale Konten nur aus dem Heimnetz (Standard: an)."""
     return bool(await get_value(db, "local_login_lan_only", True))

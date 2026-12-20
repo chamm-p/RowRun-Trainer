@@ -6,12 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import oidc, video_source
 from app.db import get_db
-from app.deps import require_admin
+from app.deps import current_user, require_admin
 from app.models import User
 from app.settings_store import (
     get_local_lan_only,
     get_oidc,
     get_public_base_url,
+    get_treadmill_control,
     get_video_source,
     redirect_uri,
     set_value,
@@ -34,6 +35,23 @@ class SettingsIn(BaseModel):
     public_base_url: str = ""
     local_login_lan_only: bool = True
     oidc: OidcIn
+
+
+class FeaturesIn(BaseModel):
+    treadmill_control: bool
+
+
+@router.get("/features")
+async def get_features(db: AsyncSession = Depends(get_db), _: User = Depends(current_user)):
+    """Für alle angemeldeten Nutzer: welche Funktionen der Admin freigegeben hat."""
+    return {"treadmill_control": await get_treadmill_control(db)}
+
+
+@router.put("/features")
+async def put_features(req: FeaturesIn, db: AsyncSession = Depends(get_db), _: User = Depends(require_admin)):
+    await set_value(db, "treadmill_control", req.treadmill_control)
+    await db.flush()
+    return {"treadmill_control": req.treadmill_control}
 
 
 class TestIn(BaseModel):

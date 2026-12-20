@@ -7,7 +7,7 @@ export interface Series {
 }
 
 /** Leichtgewichtiges Live-Diagramm: jede Reihe wird für sich auf die Höhe skaliert. */
-export function LineChart({ series, height = 140 }: { series: Series[]; height?: number }) {
+export function LineChart({ series, height = 140 }: { series: Series[]; height?: number | string }) {
   const W = 600
   const H = 100
   return (

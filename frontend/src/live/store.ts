@@ -4,6 +4,7 @@ import {
   ASSESS_WARMUP_S,
   pctAt,
   plannedDistanceAdj,
+  raceByDistance,
   scaleStep,
   stepAt,
   workoutDuration,
@@ -13,6 +14,7 @@ import {
 import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
+import { useFeatures } from '../store/features'
 import { kcalPerSecond, type Body } from './calories'
 import { bridgeFor, deviceReady, freshReading, setDeviceSession, useDevices, type Reading } from './devices'
 import { createSim, stepSim, type SimState } from './simulator'
@@ -56,6 +58,7 @@ export interface DeviceLive {
   save: SaveState
   countdown: number | null // Sekunden bis zum Start
   control: Control // Laufbandsteuerung (nur MyRun)
+  goalBase: number | null // Strecke am Ende des Warm-ups (Ziel „Distanz“ zählt ab hier)
 }
 
 interface LiveStore {
@@ -102,6 +105,9 @@ interface Acc {
   splitHrN: number
   splitWattSum: number
   splitN: number
+  goalBase: number | null
+  /** Abstand, als der Plan im Ziel war (negativ = dahinter); null, solange er unterwegs ist */
+  ghostGap: number | null
 }
 
 const accs: Partial<Record<DeviceKind, Acc>> = {}
@@ -120,6 +126,8 @@ function newAcc(source: Source): Acc {
     startedAt: new Date().toISOString(),
     hrSum: 0, hrN: 0, hrMax: 0, wattSum: 0, inclineSum: 0, n: 0,
     splitStartDist: 0, splitStartT: 0, splitHrSum: 0, splitHrN: 0, splitWattSum: 0, splitN: 0,
+    goalBase: null,
+    ghostGap: null,
   }
 }
 
@@ -137,6 +145,7 @@ function initialDevice(kind: DeviceKind): DeviceLive {
     save: { state: 'idle' },
     countdown: null,
     control: CONTROL_OFF,
+    goalBase: null,
   }
 }
 
@@ -161,6 +170,12 @@ function body(): Body | null {
 }
 
 const maxSpeed = () => useProfile.getState().profile?.max_speed_kmh ?? 16
+
+/** Laufbandsteuerung zum Start: Plan-Einheit Automatik, sonst Manuell; aus, wenn der Admin sie abschaltet. */
+export function controlFor(w: Workout, canControl = !deviceReady(w.kind) || !!bridgeFor(w.kind)?.control): ControlMode {
+  if (w.kind !== 'myrun' || !canControl || !useFeatures.getState().treadmillControl) return 'off'
+  return w.planSessionId ? 'auto' : 'manual'
+}
 
 /** Vorgabe des Plans zur Zeit t (mit Stufe), auf die Grenzen des Laufbands begrenzt. */
 export function planTarget(w: Workout, t: number, adj: Adjust[]): BeltTarget {
@@ -267,7 +282,7 @@ export const useLive = create<LiveStore>((set, get) => {
         avg_hr: acc.hrN ? Math.round(acc.hrSum / acc.hrN) : null,
         max_hr: acc.hrN ? acc.hrMax : null,
         calories: Math.round(cur.calories),
-        ghost_gap_m: w.assessment ? null : Math.round(cur.distance_m - plannedDistanceAdj(w, cur.t, dev.adjust)),
+        ghost_gap_m: w.assessment ? null : Math.round(acc.ghostGap ?? cur.distance_m - plannedDistanceAdj(w, cur.t, dev.adjust)),
         level_adjust_pct: adjustPct,
         category: w.category ?? null,
         plan_session_id: w.planSessionId ?? null,
@@ -310,9 +325,24 @@ export const useLive = create<LiveStore>((set, get) => {
     let control = dev.control
     const b = body()
     const dt = TICK_MS / 1000
+    const warmEnd = w.steps[0]?.warmup ? w.steps[0].duration_s : 0
+    // Rennen: fertig, wenn man selbst im Ziel ist (spätestens nach doppelter Planzeit).
+    // Ziel Strecke zählt ab dem Ende des Warm-ups.
+    const finishLine = raceByDistance(w) && !w.goalDistance_m ? plannedDistanceAdj(w, total, dev.adjust) : 0
+    const isDone = (s: LiveSample) =>
+      w.goalDistance_m
+        ? (acc.goalBase != null && s.distance_m - acc.goalBase >= w.goalDistance_m) || s.t >= total * 2
+        : finishLine
+          ? s.distance_m >= finishLine || s.t >= total * 2
+          : s.t >= total
 
     const record = (sample: LiveSample) => {
       fresh.push(sample)
+      if (acc.goalBase == null && sample.t >= warmEnd) acc.goalBase = sample.distance_m
+      if (acc.ghostGap == null && sample.t >= total && raceByDistance(w)) {
+        const line = w.goalDistance_m ? (acc.goalBase ?? 0) + w.goalDistance_m : finishLine
+        acc.ghostGap = sample.distance_m - line
+      }
       if (sample.hr != null) {
         acc.hrSum += sample.hr
         acc.hrN++
@@ -389,12 +419,18 @@ export const useLive = create<LiveStore>((set, get) => {
           body: b,
         })
         record(sample)
-        if (sample.t >= total) break
+        if (isDone(sample)) break
       }
     }
 
-    patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits, control })
-    if (sample && sample.t >= total) finish(kind)
+    patch(kind, {
+      current: sample,
+      samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES),
+      splits,
+      control,
+      goalBase: acc.goalBase,
+    })
+    if (sample && isDone(sample)) finish(kind)
   }
 
   const run = (kind: DeviceKind) => {

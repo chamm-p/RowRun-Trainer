@@ -9,6 +9,7 @@ export interface Step {
   incline_pct?: number // Laufen
   free?: boolean // keine Vorgabe anzeigen (Einschätzungstest)
   hr_max?: number // Puls-Obergrenze (Abnehm-Pläne)
+  warmup?: boolean // 2-min-Warm-up vor jeder Einheit
 }
 
 export type Intensity = 'locker' | 'mittel' | 'hart'
@@ -28,6 +29,63 @@ export interface Workout {
   partsTotal?: number
   nextKind?: DeviceKind // Kombi-Mix: Gerät für den nächsten Teil
   hrMax?: number // Puls-Obergrenze (Abnehm-Pläne)
+  freeSetup?: boolean // freies Training: Ziel (Distanz/Dauer, Pace) wird vor dem Start abgefragt
+  goalDistance_m?: number // Ziel ist eine Strecke (nach dem Warm-up): Ende, sobald sie geschafft ist
+}
+
+// ───────────────────────────── Warm-up ─────────────────────────────
+
+export const WARMUP_S = 120
+
+/** Jede Einheit beginnt mit 2 min Warm-up: Laufen 6,5 km/h flach, Rudern leichte Züge. */
+export function warmupStep(kind: DeviceKind): Step {
+  return kind === 'pm5'
+    ? { label: 'Warm-up', duration_s: WARMUP_S, pace_s_per_500m: 165, spm: 18, warmup: true }
+    : { label: 'Warm-up', duration_s: WARMUP_S, speed_kmh: 6.5, incline_pct: 0, warmup: true }
+}
+
+const OWN_WARMUP = /^(ein(laufen|rudern|rollen)|warm)/i
+
+/** Eigenes Einlaufen/Einrudern am Anfang durch das einheitliche Warm-up ersetzen. */
+export function withWarmup(w: Workout): Workout {
+  if (w.steps[0]?.warmup) return w
+  const rest = OWN_WARMUP.test(w.steps[0]?.label ?? '') ? w.steps.slice(1) : w.steps
+  return { ...w, steps: [warmupStep(w.kind), ...rest] }
+}
+
+// ───────────────────────────── Freies Training ─────────────────────────────
+
+export interface FreeGoal {
+  mode: 'distance' | 'duration'
+  distance_m: number
+  duration_s: number
+  pace_s_per_500m: number // Rudern
+  speed_kmh: number // Laufen
+}
+
+export const FREE_DEFAULTS: Record<DeviceKind, FreeGoal> = {
+  pm5: { mode: 'distance', distance_m: 5000, duration_s: 30 * 60, pace_s_per_500m: 130, speed_kmh: 0 },
+  myrun: { mode: 'distance', distance_m: 5000, duration_s: 30 * 60, pace_s_per_500m: 0, speed_kmh: 10 },
+}
+
+/** Freies Training aus dem Ziel: Warm-up, dann ein Abschnitt mit Zielpace. */
+export function freeWorkout(kind: DeviceKind, g: FreeGoal): Workout {
+  const mps = kind === 'pm5' ? 500 / g.pace_s_per_500m : g.speed_kmh / 3.6
+  const duration = g.mode === 'distance' ? Math.round(g.distance_m / mps) : g.duration_s
+  const main: Step =
+    kind === 'pm5'
+      ? { label: 'Frei', duration_s: duration, pace_s_per_500m: g.pace_s_per_500m, spm: 22 }
+      : { label: 'Frei', duration_s: duration, speed_kmh: g.speed_kmh, incline_pct: 1 }
+  return {
+    id: kind === 'pm5' ? 'row-free' : 'run-free',
+    kind,
+    title: kind === 'pm5' ? 'Freies Rudern' : 'Freies Laufen',
+    subtitle: '',
+    intensity: 'locker',
+    freeSetup: true,
+    goalDistance_m: g.mode === 'distance' ? g.distance_m : undefined,
+    steps: [warmupStep(kind), main],
+  }
 }
 
 /** Klappenstellung: Ausdauer 4, Intervalle 5 (Drag Factor ca. 115–135). */
@@ -40,13 +98,13 @@ export const ASSESSMENTS: Record<DeviceKind, Workout> = {
     id: 'assess-row',
     kind: 'pm5',
     title: 'Einschätzungstest Rudern',
-    subtitle: '1 min einrudern, dann 5 min in deinem normalen Tempo',
+    subtitle: '2 min Warm-up, dann 5 min normales Tempo',
     intensity: 'mittel',
     assessment: true,
     category: 'test',
     damper: 4,
     steps: [
-      { label: 'Einrudern', duration_s: 60, pace_s_per_500m: 150, spm: 20, free: true },
+      { label: 'Warm-up', duration_s: 120, pace_s_per_500m: 165, spm: 18, free: true, warmup: true },
       { label: 'Test · normales Tempo', duration_s: 300, pace_s_per_500m: 140, spm: 22, free: true },
     ],
   },
@@ -54,17 +112,17 @@ export const ASSESSMENTS: Record<DeviceKind, Workout> = {
     id: 'assess-run',
     kind: 'myrun',
     title: 'Einschätzungstest Laufen',
-    subtitle: '1 min einlaufen, dann 5 min in deinem normalen Tempo',
+    subtitle: '2 min Warm-up, dann 5 min normales Tempo',
     intensity: 'mittel',
     assessment: true,
     category: 'test',
     steps: [
-      { label: 'Einlaufen', duration_s: 60, speed_kmh: 7, incline_pct: 1, free: true },
+      { label: 'Warm-up', duration_s: 120, speed_kmh: 6.5, incline_pct: 0, free: true, warmup: true },
       { label: 'Test · normales Tempo', duration_s: 300, speed_kmh: 9, incline_pct: 1, free: true },
     ],
   },
 }
-export const ASSESS_WARMUP_S = 60
+export const ASSESS_WARMUP_S = 120
 
 interface PlanSessionLike {
   id: string
@@ -83,7 +141,7 @@ interface PlanSessionLike {
 export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | undefined {
   const p = ps.parts[part]
   if (!p) return undefined
-  return {
+  return withWarmup({
     id: `plan-${ps.category}`,
     kind: p.kind,
     title: p.title,
@@ -97,7 +155,7 @@ export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | un
     part,
     partsTotal: ps.parts.length,
     nextKind: ps.parts[part + 1]?.kind,
-  }
+  })
 }
 
 // ───────────────────────────── Stufe im Training ─────────────────────────────
@@ -282,7 +340,9 @@ export const WORKOUTS: Workout[] = [
 export const DEFAULT_WORKOUT: Record<DeviceKind, string> = { pm5: 'row-free', myrun: 'run-free' }
 
 export function workoutById(id: string | null | undefined): Workout | undefined {
-  return WORKOUTS.find((w) => w.id === id) ?? Object.values(ASSESSMENTS).find((w) => w.id === id)
+  const w = WORKOUTS.find((x) => x.id === id)
+  if (w) return w.id === 'row-free' || w.id === 'run-free' ? freeWorkout(w.kind, FREE_DEFAULTS[w.kind]) : withWarmup(w)
+  return Object.values(ASSESSMENTS).find((x) => x.id === id)
 }
 
 export function workoutDuration(w: Workout): number {
@@ -299,6 +359,12 @@ export interface StepPosition {
   next: Step | undefined
   elapsed: number
   remaining: number
+}
+
+/** Rennen gegen den Plan: fertig, wenn man selbst die Ziellinie erreicht – nicht, wenn die Planzeit um ist.
+ *  Ausnahmen: Tests und freies Training mit gewählter Dauer laufen nach Zeit. */
+export function raceByDistance(w: Workout): boolean {
+  return !w.assessment && !(w.freeSetup && !w.goalDistance_m)
 }
 
 export function stepAt(w: Workout, t: number): StepPosition {

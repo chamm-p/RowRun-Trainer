@@ -20,6 +20,7 @@ from app.models import User
 from app.mqtt_hub import BRIDGE_USER, MQTT_PORT, ensure_credentials, hub
 from app.network import local_login_allowed
 from app.security import decode_token
+from app.settings_store import get_treadmill_control
 
 router = APIRouter(prefix="/api", tags=["devices"])
 log = logging.getLogger(__name__)
@@ -88,6 +89,8 @@ class TreadmillCmd(BaseModel):
 @router.post("/devices/myrun/cmd")
 async def treadmill_cmd(req: TreadmillCmd, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     name = _bridge("myrun")
+    if req.type == "set" and not await get_treadmill_control(db):
+        raise HTTPException(403, "Laufbandsteuerung ist in den Einstellungen abgeschaltet")
     if req.type == "stop":
         ack = await hub.command(name, {"type": "stop"})
     else:

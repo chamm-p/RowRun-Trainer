@@ -1,28 +1,25 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { ControlMode } from '../live/treadmill'
+import { FREE_DEFAULTS, type FreeGoal } from '../data/workouts'
+import type { DeviceKind } from '../live/types'
 
 /** Anzeige-Einstellungen im Training (bleiben auf dem Gerät gespeichert). */
 interface Prefs {
-  showRace: boolean
   showVideo: boolean
-  /** Laufbandsteuerung für das nächste Training (Vorgabe: aus) */
-  control: ControlMode
-  toggleRace: () => void
   toggleVideo: () => void
-  setControl: (m: ControlMode) => void
+  /** zuletzt gewähltes Ziel im freien Training */
+  freeGoals: Record<DeviceKind, FreeGoal>
+  setFreeGoal: (kind: DeviceKind, goal: FreeGoal) => void
 }
 
 export const usePrefs = create<Prefs>()(
   persist(
     (set) => ({
-      showRace: true,
       showVideo: true,
-      control: 'off',
-      toggleRace: () => set((s) => ({ showRace: !s.showRace })),
       toggleVideo: () => set((s) => ({ showVideo: !s.showVideo })),
-      setControl: (control) => set({ control }),
+      freeGoals: FREE_DEFAULTS,
+      setFreeGoal: (kind, goal) => set((s) => ({ freeGoals: { ...s.freeGoals, [kind]: goal } })),
     }),
-    { name: 'rowrun-prefs' },
+    { name: 'rowrun-prefs-v2' },
   ),
 )

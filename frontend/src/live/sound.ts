@@ -45,3 +45,15 @@ export function announceBeep(up: boolean): void {
   beep(up ? 880 : 520, 0.09)
   setTimeout(() => beep(up ? 1100 : 440, 0.09), 140)
 }
+
+/** Phasenwechsel: drei aufsteigende Töne. */
+export function phaseChime(): void {
+  beep(660, 0.12, 0.3)
+  setTimeout(() => beep(880, 0.12, 0.3), 150)
+  setTimeout(() => beep(1175, 0.25, 0.3), 300)
+}
+
+/** Ziel erreicht: kleine Fanfare. */
+export function finishFanfare(): void {
+  ;[523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, i === 3 ? 0.6 : 0.16, 0.32), i * 170))
+}
