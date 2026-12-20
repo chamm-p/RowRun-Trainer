@@ -73,6 +73,10 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   Die MyRun trennt dabei kurz die Bluetooth-Verbindung, die Bridge verbindet sich nach ein paar
   Sekunden neu. Pause am Gerät pausiert die Einheit, Start am Gerät setzt sie fort, Stopp am Gerät
   (zurück auf Grün) beendet und speichert sie. Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
+  Standby: Solange die Bridge verbunden ist, bleibt die MyRun wach. Nach 60 s Leerlauf
+  (kein Lauf, keine Trainingsseite offen) trennt die Bridge deshalb und wartet 3 min, damit das
+  Laufband einschlafen kann. Öffnest du ein Lauftraining in der App, verbindet sie sich sofort
+  wieder. Einstellbar mit `idle_disconnect_s` in der `config.yaml` (0 = nie trennen).
   Direkter Test ohne App: `tools/zulu_control_test.py` (startet das Band, max. 3 km/h).
 
 ## Sicherheit der Laufbandsteuerung

@@ -175,6 +175,8 @@ class Treadmill(TreadmillBase):
                     self.belt.on_elapsed(s["elapsed_s"], time.monotonic())
                 self.bridge.update(s)
                 self._publish_belt_state()
+                if self._belt_state in ("running", "paused") or self.ctl.target is not None:
+                    self.bridge.touch()  # Lauf aktiv: nicht wegen Leerlauf trennen
 
             if client.services.get_characteristic(p.FTMS_TREADMILL_DATA) is not None:
                 await client.start_notify(p.FTMS_TREADMILL_DATA, _safe(treadmill))

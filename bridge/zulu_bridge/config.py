@@ -34,6 +34,7 @@ class Config:
     password: str
     max_speed_kmh: float  # Obergrenze der Bridge, gilt zusätzlich zur Grenze im Profil
     simulate: bool  # ohne Bluetooth, für Tests am Mac
+    idle_disconnect_s: float  # Laufband: nach so langem Leerlauf trennen, damit es in den Standby geht (0 = nie)
     state_dir: Path
 
     def describe(self) -> str:
@@ -81,5 +82,6 @@ def load(path: str | Path) -> Config:
         password=password,
         max_speed_kmh=max(0.8, min(20.0, float(raw.get("max_speed_kmh") or 20.0))),
         simulate=bool(raw.get("simulate", False)),
+        idle_disconnect_s=max(0.0, float(raw.get("idle_disconnect_s", 60))),
         state_dir=Path(os.path.expanduser(str(raw.get("state_dir") or "~/.zulu-bridge"))),
     )

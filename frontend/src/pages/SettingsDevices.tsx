@@ -71,6 +71,7 @@ const KIND_LABEL = { pm5: 'Rudergerät (PM5)', myrun: 'Laufband (MyRun)' } as co
 function stateText(b: BridgeView): string {
   if (!b.online) return 'offline'
   if (b.state === 'paused') return 'pausiert'
+  if (b.state === 'standby') return 'Laufband ruht – verbindet sich, sobald du ein Training öffnest'
   if (b.state === 'connected') return b.device?.name ? `verbunden mit ${b.device.name}` : 'Gerät verbunden'
   return 'sucht das Gerät …'
 }

@@ -10,7 +10,7 @@ export interface BridgeView {
   bridge: string
   kind: DeviceKind
   online: boolean
-  state: 'offline' | 'searching' | 'connected' | 'paused'
+  state: 'offline' | 'searching' | 'connected' | 'paused' | 'standby' // standby: Laufband getrennt, damit es einschläft
   simulated: boolean
   device: { name: string; address: string; rssi: number | null } | null
   control: boolean
@@ -136,6 +136,12 @@ export function setDeviceSession(kind: DeviceKind, active: boolean) {
   return api(`/api/devices/${kind}/session`, { body: { active } }).catch(() => {})
 }
 
-export function bridgeAction(bridge: string, action: 'rediscover' | 'pause' | 'resume') {
+export function bridgeAction(bridge: string, action: 'rediscover' | 'pause' | 'resume' | 'wake') {
   return api(`/api/bridges/${encodeURIComponent(bridge)}/${action}`, { method: 'POST' })
+}
+
+/** App ist auf der Trainingsseite: Bridge soll verbunden bleiben bzw. die Ruhephase beenden. */
+export function wakeBridge(kind: DeviceKind) {
+  const b = bridgeFor(kind)
+  if (b && !b.simulated) bridgeAction(b.bridge, 'wake').catch(() => {})
 }

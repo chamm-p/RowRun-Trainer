@@ -43,7 +43,7 @@ import {
   type Workout,
 } from '../data/workouts'
 import { ADJUST_RANGE, ADJUST_STEP, useLive, type DeviceLive } from '../live/store'
-import { bridgeAction, bridgeFor, useDevices, type BridgeView } from '../live/devices'
+import { bridgeAction, bridgeFor, useDevices, wakeBridge, type BridgeView } from '../live/devices'
 import { unlockAudio } from '../live/sound'
 import { ModeSwitch, PendingBanner, TreadmillControl } from '../components/TreadmillControl'
 import { usePrefs } from '../store/prefs'
@@ -105,6 +105,15 @@ function LiveFor({ kind }: { kind: DeviceKind }) {
   const requested = useRequestedWorkout(kind)
   const workout =
     (dev.phase === 'idle' ? requested.workout : dev.workout) ?? workoutById(DEFAULT_WORKOUT[kind])!
+  // Laufband: Solange diese Seite offen ist, soll die Bridge verbunden bleiben. Sonst trennt sie
+  // nach 1 min Leerlauf, damit die MyRun in den Standby gehen kann.
+  const keepAwake = kind === 'myrun' && dev.phase !== 'finished'
+  useEffect(() => {
+    if (!keepAwake) return
+    wakeBridge(kind)
+    const t = setInterval(() => wakeBridge(kind), 30_000)
+    return () => clearInterval(t)
+  }, [keepAwake, kind])
 
   return (
     <div className="min-h-dvh px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] md:px-8">
@@ -351,6 +360,8 @@ function DeviceState({ kind, bridge, ready }: { kind: DeviceKind; bridge: Bridge
         <div className="min-w-0 flex-1">
           {bridge.state === 'paused' ? (
             <>Bridge <b>{bridge.bridge}</b> ist pausiert (z. B. für ErgData).</>
+          ) : bridge.state === 'standby' ? (
+            <>Das Laufband ruht. Bridge <b>{bridge.bridge}</b> verbindet sich gleich wieder – Laufband ggf. einschalten.</>
           ) : (
             <>Bridge <b>{bridge.bridge}</b> sucht das {device}. {kind === 'pm5' ? 'PM5 aufwecken (Taste drücken).' : 'Laufband einschalten.'}</>
           )}{' '}

@@ -30,6 +30,9 @@ VERSION = "0.1.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
+# Solange die Bridge verbunden ist, geht die MyRun nicht in den Standby. Nach dem Trennen im
+# Leerlauf so lange nicht neu verbinden, dass sie einschlafen kann (sie braucht 1–2 min).
+REST_S = 180
 
 LIVE_FIELDS = (
     "elapsed_s", "distance_m", "calories",
@@ -56,8 +59,15 @@ class Bridge:
         self.hr = HeartRate(self)
         self._status_dirty = asyncio.Event()
         self._resume = asyncio.Event()
+        self._wake = asyncio.Event()
+        self.last_activity = time.monotonic()
+        self.resting = False
 
     # ───────────── von den Treibern aufgerufen ─────────────
+
+    def touch(self) -> None:
+        """Etwas ist los (Training, Befehl, App auf der Startseite): Verbindung halten."""
+        self.last_activity = time.monotonic()
 
     def update(self, values: dict[str, Any]) -> None:
         self.reading.update(values)
@@ -66,6 +76,7 @@ class Bridge:
     def set_connected(self, found, control: bool) -> None:
         self.connected = True
         self.can_control = control
+        self.touch()
         if found is None:
             label = "PM5" if self.cfg.device == "pm5" else "Laufband"
             self.device_info = {"name": f"{label} (simuliert)", "address": "sim", "rssi": None}
@@ -165,6 +176,16 @@ class Bridge:
                 self.status_changed()
                 await self._resume.wait()
                 continue
+            if self.resting:
+                self.state = "standby"
+                self.status_changed()
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=REST_S)
+                    log.info("Von der App geweckt – suche Gerät")
+                except asyncio.TimeoutError:
+                    pass
+                self.resting = False
+                continue
             self.state = "searching"
             self.status_changed()
             try:
@@ -182,12 +203,15 @@ class Bridge:
             self.connected = False
             self.reading = {}
             self.status_changed()
-            await asyncio.sleep(3)
+            if not self.resting:
+                await asyncio.sleep(3)
 
     # ───────────── Befehle ─────────────
 
     async def on_cmd(self, data: dict[str, Any]) -> None:
         cid, kind = data.get("id"), data.get("type")
+        if kind in ("set", "stop", "use_hr", "wake"):
+            self.touch()
         try:
             ts = data.get("ts")
             if ts and time.time() - float(ts) > CMD_MAX_AGE_S:
@@ -204,6 +228,7 @@ class Bridge:
             elif kind == "scan_hr":
                 asyncio.create_task(self._scan_hr(data.get("request")))
             elif kind == "rediscover":
+                self._wake.set()
                 self.discovery.forget()
                 await self.driver.disconnect()
             elif kind == "pause":
@@ -213,6 +238,8 @@ class Bridge:
             elif kind == "resume":
                 self.paused = False
                 self._resume.set()
+            elif kind == "wake":
+                self._wake.set()
             else:
                 raise ValueError(f"unbekannter Befehl: {kind}")
             await self.publish("cmd/ack", {"id": cid, "type": kind, "ok": True, "result": result}, qos=1)
@@ -232,7 +259,21 @@ class Bridge:
                 sensors = []
         await self.publish("scan", {"request": request, "sensors": sensors}, qos=1)
 
+    async def idle_loop(self) -> None:
+        """Laufband im Leerlauf trennen, damit es in den Standby gehen kann."""
+        limit = self.cfg.idle_disconnect_s
+        if self.cfg.device != "myrun" or self.cfg.simulate or not limit:
+            return
+        while True:
+            await asyncio.sleep(5)
+            if not self.connected or self.resting or time.monotonic() - self.last_activity < limit:
+                continue
+            log.info("Laufband %.0f s im Leerlauf – Verbindung getrennt, damit es in den Standby gehen kann", limit)
+            self._wake.clear()
+            self.resting = True
+            await self.driver.disconnect()
+
     async def run(self) -> None:
         log.info("zulu-bridge %s · %s · Gerät %s%s", VERSION, self.cfg.name, self.cfg.device,
                  " (simuliert)" if self.cfg.simulate else "")
-        await asyncio.gather(self.mqtt_loop(), self.status_loop(), self.live_loop(), self.device_loop(), self.hr.run())
+        await asyncio.gather(self.mqtt_loop(), self.status_loop(), self.live_loop(), self.device_loop(), self.idle_loop(), self.hr.run())

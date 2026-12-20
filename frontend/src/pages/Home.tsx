@@ -168,6 +168,8 @@ function DeviceCard({ kind, live }: { kind: DeviceKind; live: DeviceLive }) {
                 ? `${bridge.device?.name || 'Gerät'} verbunden`
                 : bridge.state === 'paused'
                   ? `Bridge ${bridge.bridge} pausiert`
+                  : bridge.state === 'standby'
+                    ? 'Laufband ruht'
                   : `Bridge ${bridge.bridge} sucht das Gerät`}
               {bridge.simulated ? ' · Simulation' : ''}
             </span>
