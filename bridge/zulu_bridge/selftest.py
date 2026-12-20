@@ -29,6 +29,14 @@ def parsers() -> None:
     flags = 0x0004 | 0x0008 | 0x0100 | 0x0400
     tm = p.parse_ftms_treadmill(p16(flags) + p16(1050) + p24(1234) + p16(15) + p16(0) + bytes([140]) + p16(600))
     assert tm == {"speed_kmh": 10.5, "distance_m": 1234, "incline_pct": 1.5, "hr": 140, "elapsed_s": 600}, tm
+    # Echte MyRun-Pakete (Mitschnitt 20.12.2026): zwei Teile pro Sekunde, kcal/h = 0xFFFF
+    a = p.parse_ftms_treadmill(bytes.fromhex("1f00" "b400" "0e0000" "00000000" "01000000"))
+    assert a == {"distance_m": 14, "incline_pct": 0.0}, a
+    b = p.parse_ftms_treadmill(bytes.fromhex("8006" "fa00" "0100ffffff" "18" "1c00"))
+    assert b == {"speed_kmh": 2.5, "calories": 1, "elapsed_s": 28}, b
+    c = p.parse_ftms_treadmill(bytes.fromhex("8000" "0000" "ffffffffff"))
+    assert "calories" not in c, c
+    assert p.TG_REQUEST_CONTROL.hex() == "0093f051e81b42928e"
     assert p.ftms_set_speed(10.5) == bytes([0x02, 0x1A, 0x04])
     assert p.ftms_set_incline(6.0) == bytes([0x03, 0x3C, 0x00])
     assert p.parse_hr_measurement(bytes([0x00, 152])) == 152
@@ -79,11 +87,23 @@ async def control() -> None:
     await c.stop()
     assert halted and c.target is None and c.next_setpoint() is None
 
+    # Stopp am Gerät: keine Tempo-Befehle mehr, bis die App einen Stopp schickt
+    c.set_target(10, 1, None)
+    c.device_stopped("Am Laufband gestoppt")
+    assert c.next_setpoint() is None
+    try:
+        c.set_target(10, 1, None)
+        raise AssertionError("Befehl nach Stopp am Gerät wurde angenommen")
+    except ValueError:
+        pass
+    await c.stop()
+    assert c.set_target(10, 1, None) == (10.0, 1.0)
+
 
 def main() -> None:
     parsers()
     asyncio.run(control())
-    print("✅ Selbsttest bestanden (Parser, Erkennung, Laufband-Sicherheit)")
+    print("✅ Selbsttest bestanden (Parser, Erkennung, Laufband-Sicherheit, MyRun-Pakete)")
 
 
 if __name__ == "__main__":

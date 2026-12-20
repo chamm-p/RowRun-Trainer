@@ -47,6 +47,20 @@ CP_START_RESUME = 0x07
 CP_STOP_PAUSE = 0x08  # 1 = Stopp, 2 = Pause
 CP_RESPONSE = 0x80
 
+# Gerätestatus (0x2ADA), erstes Byte
+MS_STOPPED = 0x02  # Parameter 1 = Stopp, 2 = Pause (am Gerät oder per Befehl)
+MS_SAFETY_KEY = 0x03
+MS_STARTED = 0x04
+MS_CONTROL_LOST = 0xFF
+
+# Technogym MyRun (getestet 20.12.2026, Ablauf nach github.com/kmoellenhoff/myrun_diagnostics):
+# Steuerung wird mit dieser 9-Byte-Sequenz angefordert; ein einzelnes 0x00 lässt die MyRun trennen.
+TG_REQUEST_CONTROL = bytes.fromhex("0093f051e81b42928e")
+TG_SERVICE = "beb7705e-bd66-4501-80c0-0c8f0bcca1a5"
+TG_TEXT_WRITE = "df1eb8e4-1753-4bb9-a6a6-e018040af0a3"
+TG_TEXT_NOTIFY = "6f26de4b-dcef-4459-9465-931f1b144c20"
+TG_SETUP = ("@DISABLE_PACE#", "@SSIUNITS#", "@RJSK_EN 1#", "@LJSK_EN 1#")
+
 
 # ───────────────────────────── Byte-Helfer ─────────────────────────────
 
@@ -192,7 +206,9 @@ def parse_ftms_treadmill(b: bytes) -> dict[str, Any]:
     if flags & 0x0040:
         i += 1
     if flags & 0x0080:
-        out["calories"] = u16(b, i)
+        kcal = u16(b, i)
+        if kcal != 0xFFFF:  # 0xFFFF = nicht verfügbar
+            out["calories"] = kcal
         i += 5
     if flags & 0x0100:
         out["hr"] = b[i] or None

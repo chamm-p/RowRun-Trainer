@@ -4,7 +4,9 @@
 - Höchsttempo: das kleinere aus Bridge-Config und Profil (kommt mit jedem Befehl)
 - Geschwindigkeit ändert sich höchstens um 1 km/h pro Sekunde
 - Bricht die Verbindung zum Server ab, wird das Ziel eingefroren: kein weiterer Befehl ans Band
-- Der Not-Aus am Gerät hat immer Vorrang; die Bridge setzt danach nichts automatisch fort
+- Der Not-Aus am Gerät hat immer Vorrang; die Bridge setzt danach nichts automatisch fort:
+  Nach einem Stopp am Gerät (Taste, Sicherheitsschlüssel) werden Tempo-Befehle abgelehnt,
+  bis die App einen Stopp schickt (Pause/Ende) und danach bewusst fortsetzt.
 """
 
 from __future__ import annotations
@@ -43,8 +45,11 @@ class BeltController:
         self.target: tuple[float, float] | None = None
         self.setpoint: tuple[float, float] | None = None
         self.measured: tuple[float, float] = (0.0, 0.0)
+        self.blocked: str | None = None  # Grund, falls am Gerät gestoppt
 
     def set_target(self, speed: float, incline: float, user_max: float | None) -> tuple[float, float]:
+        if self.blocked:
+            raise ValueError(f"{self.blocked} – in der App pausieren und fortsetzen")
         limit = min(self.bridge_max, user_max or SPEED_MAX)
         self.target = (clamp_speed(speed, limit), clamp_incline(incline))
         return self.target
@@ -52,7 +57,15 @@ class BeltController:
     async def stop(self) -> None:
         self.target = None
         self.setpoint = None
+        self.blocked = None  # Stopp aus der App quittiert den Stopp am Gerät
         await self._halt()
+
+    def device_stopped(self, reason: str) -> None:
+        """Am Gerät gestoppt: Ziel verwerfen, bis die App quittiert nichts mehr senden."""
+        if self.target is not None or self.setpoint is not None:
+            log.warning("%s – Steuerung gesperrt, bis die App pausiert", reason)
+        self.target = self.setpoint = None
+        self.blocked = reason
 
     def freeze(self) -> None:
         """Verbindung zum Server weg: aktuellen Stand halten, nichts mehr ändern."""
@@ -62,6 +75,7 @@ class BeltController:
 
     def reset(self) -> None:
         self.target = self.setpoint = None
+        self.blocked = None
 
     def next_setpoint(self) -> tuple[float, float] | None:
         if self.target is None:

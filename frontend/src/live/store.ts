@@ -343,11 +343,13 @@ export const useLive = create<LiveStore>((set, get) => {
       }
     }
 
+    let stoppedOnBelt = false
     if (acc.source === 'bridge') {
       // Echte Werte: Zeit führt die App (pausierbar), Distanz kommt als Zählerstand vom Gerät.
       acc.t += dt
       if (control.mode === 'auto') control = autoControl(control, w, acc.t, dev.adjust, false, belt)
       const r = freshReading(kind)
+      stoppedOnBelt = kind === 'myrun' && control.mode !== 'off' && !!r?.belt_stopped
       if (r?.distance_m != null) {
         const d = r.distance_m
         // Zähler springt zurück (neues Workout am PM5, Band neu gestartet): neu aufsetzen.
@@ -393,6 +395,12 @@ export const useLive = create<LiveStore>((set, get) => {
 
     patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits, control })
     if (sample && sample.t >= total) finish(kind)
+    else if (stoppedOnBelt) {
+      // Am Gerät gestoppt (Taste/Sicherheitsschlüssel): Einheit pausieren, nichts automatisch fortsetzen.
+      get().pause(kind)
+      const c = get().devices[kind].control
+      patch(kind, { control: { ...c, error: 'Am Laufband gestoppt – zum Weiterlaufen „Fortsetzen“ tippen' } })
+    }
   }
 
   const run = (kind: DeviceKind) => {

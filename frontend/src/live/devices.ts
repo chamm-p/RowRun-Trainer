@@ -34,6 +34,7 @@ export interface Reading {
   speed_kmh?: number
   pace_s_per_km?: number
   incline_pct?: number
+  belt_stopped?: boolean // am Laufband gestoppt: Bridge nimmt bis zur Pause keine Tempo-Befehle an
   hr?: number
   hr_source?: 'sensor' | 'device'
   received: number // Empfang im Browser (ms)

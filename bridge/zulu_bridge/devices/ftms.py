@@ -1,14 +1,19 @@
 """Laufband über Bluetooth FTMS (Fitness Machine Service), z. B. Technogym MyRun.
 
-Lesen: Treadmill Data (0x2ACD), ersatzweise RSC (0x2A53).
-Steuern: FTMS Control Point (0x2AD9), falls das Laufband ihn anbietet.
-Ob der MyRun das so unterstützt oder Bluetooth Classic braucht, klärt Phase 0
-(``zulu_probe.py inspect --kind myrun``). Bis dahin ist die Steuerung nur nach Standard gebaut.
+Lesen: Treadmill Data (0x2ACD), ersatzweise RSC (0x2A53); Gerätestatus (0x2ADA).
+Steuern: FTMS Control Point (0x2AD9). Jeder Befehl wartet auf die Bestätigung des Laufbands.
+
+Technogym MyRun (am 20.12.2026 getestet, tools/zulu_control_test.py): Die Steuerung wird mit
+einer 9-Byte-Sequenz angefordert, danach folgen vier Textbefehle über den Technogym-Kanal.
+Start lässt das Band mit 1,2 km/h anlaufen; das gemeldete Tempo ist der Sollwert.
+Andere FTMS-Laufbänder bekommen das normale 0x00.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Any
 
 from .. import protocol as p
@@ -44,54 +49,112 @@ class TreadmillBase(Driver):
             return {"speed": speed, "incline": incline}
         if kind == "stop":
             await self.ctl.stop()
+            self.bridge.update({"belt_stopped": False})
             return None
         return await super().command(cmd)
 
     def on_link_lost(self) -> None:
         self.ctl.freeze()
 
+    def device_stopped(self, reason: str) -> None:
+        self.ctl.device_stopped(reason)
+        self.bridge.update({"belt_stopped": True})
+
 
 class Treadmill(TreadmillBase):
+    ACK_TIMEOUT_S = 4.0
+
     def __init__(self, bridge):
         super().__init__(bridge)
         self.client = None
+        self._technogym = False
+        self._controlled = False
         self._started = False
         self._incline: float | None = None
+        self._ack: asyncio.Future | None = None
+        self._cp_lock = asyncio.Lock()
+        self._own_stop_until = 0.0
 
-    async def _cp(self, payload: bytes) -> None:
-        await self.client.write_gatt_char(p.FTMS_CONTROL_POINT, payload, response=True)
+    # ───────────── Befehle ─────────────
 
-    async def _write(self, speed: float, incline: float) -> None:
+    async def _cp(self, payload: bytes, what: str) -> None:
+        """Befehl an den Control Point und auf die Bestätigung (0x80 <opcode> <result>) warten."""
         if self.client is None:
             raise RuntimeError("nicht verbunden")
+        async with self._cp_lock:
+            self._ack = asyncio.get_running_loop().create_future()
+            try:
+                await self.client.write_gatt_char(p.FTMS_CONTROL_POINT, payload, response=True)
+                result = await asyncio.wait_for(self._ack, timeout=self.ACK_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                raise RuntimeError(f"{what}: keine Antwort vom Laufband") from None
+            finally:
+                self._ack = None
+        if result != 1:
+            if result == 5:
+                self._controlled = False  # beim nächsten Befehl neu anfordern
+            raise RuntimeError(f"{what}: {CP_RESULTS.get(result, result)}")
+
+    async def _text(self, command: str) -> None:
+        """Technogym-Textbefehl: ein ASCII-Byte pro Schreibvorgang (wie die Technogym-App)."""
+        for ch in command.encode("ascii"):
+            await self.client.write_gatt_char(p.TG_TEXT_WRITE, bytes([ch]), response=True)
+            await asyncio.sleep(0.04)
+
+    async def _take_control(self) -> None:
+        if self._controlled:
+            return
+        await self._cp(p.TG_REQUEST_CONTROL if self._technogym else bytes([p.CP_REQUEST_CONTROL]), "Steuerung anfordern")
+        await asyncio.sleep(0.8)
+        if self._technogym:
+            for command in p.TG_SETUP:
+                await self._text(command)
+                await asyncio.sleep(0.2)
+        self._controlled = True
+        log.info("Steuerung des Laufbands übernommen")
+
+    async def _write(self, speed: float, incline: float) -> None:
+        await self._take_control()
         if not self._started:
-            await self._cp(bytes([p.CP_REQUEST_CONTROL]))
-            await self._cp(bytes([p.CP_START_RESUME]))
+            await self._cp(bytes([p.CP_START_RESUME]), "Start")
             self._started = True
-        await self._cp(p.ftms_set_speed(speed))
+            await asyncio.sleep(1.0)  # Band läuft mit seinem Starttempo an
+        await self._cp(p.ftms_set_speed(speed), "Tempo")
         if incline != self._incline:
-            await self._cp(p.ftms_set_incline(incline))
+            await self._cp(p.ftms_set_incline(incline), "Steigung")
             self._incline = incline
 
     async def _halt(self) -> None:
         if self.client is not None and self._started:
-            await self._cp(bytes([p.CP_STOP_PAUSE, 1]))
+            self._own_stop_until = time.monotonic() + 5
+            try:
+                if self._incline:
+                    await self._cp(p.ftms_set_incline(0), "Steigung 0")
+            finally:
+                await self._cp(bytes([p.CP_STOP_PAUSE, 1]), "Stopp")
         self._started = False
         self._incline = None
 
-    async def run(self, found) -> None:
-        import asyncio
+    # ───────────── Verbindung ─────────────
 
+    async def run(self, found) -> None:
         from bleak import BleakClient
 
         self._lost.clear()
         async with BleakClient(found.device, disconnected_callback=lambda _c: self._lost.set()) as client:
             self.client = client
-            self._started = False
+            self._controlled = self._started = False
+            self._incline = None
             cp = client.services.get_characteristic(p.FTMS_CONTROL_POINT)
             self.can_control = cp is not None and bool({"write", "write-without-response"} & set(cp.properties))
+            self._technogym = client.services.get_characteristic(p.TG_TEXT_WRITE) is not None
             if self.can_control:
-                await client.start_notify(p.FTMS_CONTROL_POINT, self._on_cp)  # Antworten kommen als Indication
+                # Indications zuerst einschalten, sonst lehnt FTMS Befehle ab
+                await client.start_notify(p.FTMS_CONTROL_POINT, self._on_cp)
+            if self._technogym and client.services.get_characteristic(p.TG_TEXT_NOTIFY) is not None:
+                await client.start_notify(p.TG_TEXT_NOTIFY, self._on_text)
+            if client.services.get_characteristic(p.FTMS_MACHINE_STATUS) is not None:
+                await client.start_notify(p.FTMS_MACHINE_STATUS, _safe(self._on_status))
 
             def treadmill(_c, data: bytearray) -> None:
                 s = p.parse_ftms_treadmill(bytes(data))
@@ -110,6 +173,8 @@ class Treadmill(TreadmillBase):
             else:
                 raise RuntimeError("Weder FTMS noch RSC gefunden – bitte 'zulu_probe.py inspect' ausführen")
 
+            if self.can_control:
+                log.info("Steuerbar über FTMS%s", " (Technogym-Ablauf)" if self._technogym else "")
             self.bridge.set_connected(found, control=self.can_control)
             task = asyncio.create_task(self.ctl.run())
             try:
@@ -118,6 +183,7 @@ class Treadmill(TreadmillBase):
                 task.cancel()
                 self.ctl.reset()
                 self.client = None
+                self._controlled = self._started = False
 
     def _rsc(self, _c, data: bytearray) -> None:
         b = bytes(data)
@@ -129,8 +195,31 @@ class Treadmill(TreadmillBase):
 
     def _on_cp(self, _c, data: bytearray) -> None:
         b = bytes(data)
-        if len(b) >= 3 and b[0] == p.CP_RESPONSE and b[2] != 1:
-            log.warning("Laufband lehnt Befehl 0x%02x ab: %s", b[1], CP_RESULTS.get(b[2], b[2]))
+        if len(b) >= 3 and b[0] == p.CP_RESPONSE:
+            if b[2] != 1:
+                log.warning("Laufband lehnt Befehl 0x%02x ab: %s", b[1], CP_RESULTS.get(b[2], b[2]))
+            if self._ack is not None and not self._ack.done():
+                self._ack.set_result(b[2])
+
+    def _on_text(self, _c, data: bytearray) -> None:
+        log.debug("Technogym-Kanal: %r", bytes(data))
+
+    def _on_status(self, _c, data: bytearray) -> None:
+        b = bytes(data)
+        if not b:
+            return
+        own = time.monotonic() < self._own_stop_until
+        if b[0] == p.MS_SAFETY_KEY:
+            self._started = False
+            self.device_stopped("Sicherheitsschlüssel gezogen")
+        elif b[0] == p.MS_STOPPED and own:
+            self._own_stop_until = 0.0  # die Meldung zu unserem Stopp ist da; jede weitere kommt vom Gerät
+        elif b[0] == p.MS_STOPPED:
+            self._started = False
+            self.device_stopped("Am Laufband gestoppt" if len(b) < 2 or b[1] == 1 else "Am Laufband pausiert")
+        elif b[0] == p.MS_CONTROL_LOST:
+            log.warning("Laufband hat die Steuerung entzogen")
+            self._controlled = False
 
 
 def _safe(handler):

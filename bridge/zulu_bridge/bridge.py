@@ -34,7 +34,7 @@ CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werd
 LIVE_FIELDS = (
     "elapsed_s", "distance_m", "calories",
     "pace_s_per_500m", "watts", "spm", "drag_factor", "workout_state", "rowing_state",
-    "speed_kmh", "pace_s_per_km", "incline_pct",
+    "speed_kmh", "pace_s_per_km", "incline_pct", "belt_stopped",
 )
 
 
@@ -146,7 +146,7 @@ class Bridge:
                 continue
             r = self.reading
             payload: dict[str, Any] = {"ts": round(time.time(), 2), "kind": self.cfg.device}
-            payload.update({k: r[k] for k in LIVE_FIELDS if r.get(k) is not None})
+            payload.update({k: r[k] for k in LIVE_FIELDS if r.get(k) is not None and r.get(k) is not False})
             sensor = r.get("device_hr") if (self.cfg.simulate and self.hr.state == "connected") else self.hr.value()
             if sensor:
                 payload["hr"], payload["hr_source"] = sensor, "sensor"

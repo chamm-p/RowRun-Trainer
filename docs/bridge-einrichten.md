@@ -67,10 +67,11 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   sonst wird wie bisher simuliert.
 - **PM5:** Die Bridge belegt die einzige Bluetooth-Verbindung des PM5. Für ErgData oder Zwift
   unter Einstellungen → Geräte **Pausieren**, danach **Fortsetzen**.
-- **MyRun:** Die Steuerung (Manuell/Automatik) funktioniert nur, wenn das Laufband den
-  Standard-Steuerkanal (FTMS Control Point) anbietet. Ob der MyRun das tut, zeigt Phase 0
-  (`zulu_probe.py inspect --kind myrun`). Kann er es nicht, zeigt die App „nur lesen“ und die
-  Steuerung bleibt aus.
+- **MyRun:** Die Steuerung (Manuell/Automatik) läuft über FTMS mit dem Technogym-Ablauf
+  (getestet mit MyRun DCKA, Ablauf nach [myrun_diagnostics](https://github.com/kmoellenhoff/myrun_diagnostics)).
+  Den Lauf in der App starten, nicht am Gerät: Ein Start am Gerät trennt die Bluetooth-Verbindung.
+  Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
+  Direkter Test ohne App: `tools/zulu_control_test.py` (startet das Band, max. 3 km/h).
 
 ## Sicherheit der Laufbandsteuerung
 
@@ -78,7 +79,9 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
 - Tempo ändert sich höchstens um 1 km/h pro Sekunde (die Bridge fährt in Schritten an)
 - Befehle, die älter als 10 s sind, verwirft die Bridge
 - Bricht die Verbindung zum Mac ab, hält die Bridge den aktuellen Wert und ändert nichts mehr
-- Der Not-Aus am Laufband hat immer Vorrang
+- Der Not-Aus am Laufband hat immer Vorrang. Stopp-Taste oder Sicherheitsschlüssel am Gerät
+  pausieren die Einheit in der App; die Bridge nimmt keine Tempo-Befehle mehr an, bis in der App
+  „Fortsetzen“ getippt wird
 
 ## Aktualisieren
 

@@ -181,7 +181,7 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
 
   const error = c.error ? (
     <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
-      Laufband reagiert nicht: {c.error}
+      {c.error.startsWith('Am Laufband') ? c.error : `Laufband reagiert nicht: ${c.error}`}
     </div>
   ) : null
 
