@@ -32,6 +32,9 @@ echo "▶ Python-Umgebung"
 [[ -d "$STATE/venv" ]] || python3 -m venv "$STATE/venv"
 "$STATE/venv/bin/pip" install -q --upgrade pip
 "$STATE/venv/bin/pip" install -q -r "$REPO/bridge/requirements.txt"
+# Bridge-Code aus dem Repository importierbar machen (z. B. für den Selbsttest von überall)
+SITE="$("$STATE/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+echo "$REPO/bridge" > "$SITE/zulu_bridge.pth"
 
 if [[ -f "$STATE/config.yaml" ]]; then
   # Passwort und übrige Einstellungen bleiben, nur der Server wird übernommen
