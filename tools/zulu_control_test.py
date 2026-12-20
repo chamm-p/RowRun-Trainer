@@ -2,14 +2,18 @@
 """Steuertest für ein FTMS-Laufband (Technogym MyRun) – startet das Band wirklich!
 
     .venv/bin/python zulu_control_test.py [ADRESSE] [--speed 1.0] [--step 0.5] [--incline 0] [--seconds 10]
+                                          [--init technogym|plain] [--no-text-setup]
 
-Ablauf:
+Ablauf (nach https://github.com/kmoellenhoff/myrun_diagnostics):
   1. verbinden, Live-Daten, Gerätestatus und Antworten des Control Points abonnieren
+     (bis zur Bestätigung werden Live-Daten nicht angezeigt, nur gezählt)
   2. Rückfrage: erst nach Eingabe von JA wird gesteuert
-  3. Steuerung anfordern → Start → Zieltempo setzen (Standard 1,0 km/h)
-  4. nach der Hälfte der Zeit Tempo um --step erhöhen (Test einer Tempoänderung)
-  5. optional Steigung setzen (--incline, höchstens 2 %)
-  6. nach --seconds (höchstens 30) Stopp senden und 6 s weiter beobachten
+  3. Steuerung anfordern: Technogym-Init 00 93 F0 51 E8 1B 42 92 8E (oder --init plain: nur 00)
+  4. falls der Technogym-Textkanal da ist: @DISABLE_PACE#, @SSIUNITS#, @RJSK_EN 1#, @LJSK_EN 1#
+  5. Start → Zieltempo setzen (Standard 1,0 km/h)
+  6. nach der Hälfte der Zeit Tempo um --step erhöhen (Test einer Tempoänderung)
+  7. optional Steigung setzen (--incline, höchstens 2 %)
+  8. nach --seconds (höchstens 30) Stopp senden und 6 s weiter beobachten
 
 Sicherheit: Tempo höchstens 3 km/h, Steigung höchstens 2 %. Bei Strg+C, Fehlern oder Ablauf
 wird Stopp gesendet. Reißt die Verbindung ab, kann das Band weiterlaufen: dann am Gerät stoppen.
@@ -35,6 +39,13 @@ from zulu_probe import (
     parse_ftms_treadmill,
     resolve,
 )
+
+# Technogym-Textkanal (myrun_diagnostics, docs/BLE_PROTOKOLL.md)
+TG_SERVICE = "beb7705e-bd66-4501-80c0-0c8f0bcca1a5"
+TG_WRITE = "df1eb8e4-1753-4bb9-a6a6-e018040af0a3"
+TG_NOTIFY = "6f26de4b-dcef-4459-9465-931f1b144c20"
+TG_SETUP = ["@DISABLE_PACE#", "@SSIUNITS#", "@RJSK_EN 1#", "@LJSK_EN 1#"]
+INIT_TECHNOGYM = bytes.fromhex("0093f051e81b42928e")
 
 MAX_SPEED = 3.0
 MAX_INCLINE = 2.0
@@ -73,6 +84,8 @@ class Test:
         self.responses: asyncio.Queue[bytes] = asyncio.Queue()
         self.lost = asyncio.Event()
         self.running = False
+        self.quiet = True  # bis zur Bestätigung keine Live-Daten ausgeben
+        self.samples = 0
         self.recorder = Recorder(args.record)
 
     def on_disconnect(self, _c) -> None:
@@ -94,18 +107,36 @@ class Test:
 
     def on_data(self, _c, data: bytearray) -> None:
         b = bytes(data)
+        self.samples += 1
         try:
             parsed = parse_ftms_treadmill(b)
-            print(f"{ts()}   Laufband      {fmt(parsed)}")
+            if not self.quiet:
+                print(f"{ts()}   Laufband      {fmt(parsed)}")
         except Exception as e:  # noqa: BLE001
             parsed = None
-            print(f"{ts()}   Laufband      ⚠️ {e} raw={b.hex()}")
+            if not self.quiet:
+                print(f"{ts()}   Laufband      ⚠️ {e} raw={b.hex()}")
         self.recorder.write("ftms", FTMS_TREADMILL_DATA, b, parsed)
 
     def on_status(self, _c, data: bytearray) -> None:
         b = bytes(data)
         self.recorder.write("ftms", FTMS_MACHINE_STATUS, b, None)
         print(f"{ts()} ● Gerätestatus: {describe_status(b)}")
+
+    def on_text(self, _c, data: bytearray) -> None:
+        b = bytes(data)
+        self.recorder.write("technogym", TG_NOTIFY, b, None)
+        text = b.decode("ascii", errors="replace")
+        print(f"{ts()} ◆ Technogym-Kanal: {text!r}  raw={b.hex()}")
+
+    async def send_text(self, command: str) -> None:
+        """Textbefehl wie myrun_diagnostics: ein ASCII-Byte pro Schreibvorgang, mit Antwort, 40 ms Abstand."""
+        print(f"{ts()} → Text {command}")
+        for ch in command.encode("ascii"):
+            if self.lost.is_set():
+                return
+            await self.client.write_gatt_char(TG_WRITE, bytes([ch]), response=True)
+            await asyncio.sleep(0.04)
 
     def on_training(self, _c, data: bytearray) -> None:
         b = bytes(data)
@@ -144,6 +175,8 @@ class Test:
 
     async def run(self) -> None:
         a = self.args
+        self.responses = asyncio.Queue()  # im laufenden Loop anlegen
+        self.lost = asyncio.Event()
         bleak = _bleak()
         device = await resolve(a, "myrun")
         async with bleak.BleakClient(device, disconnected_callback=self.on_disconnect) as client:
@@ -151,8 +184,13 @@ class Test:
             print(f"🔗 Verbunden mit {device.address} {device.name or ''}")
             if client.services.get_characteristic(FTMS_CONTROL_POINT) is None:
                 sys.exit("❌ Kein FTMS Control Point – dieses Gerät lässt sich so nicht steuern.")
+            print("   Dienste: " + ", ".join(sv.uuid[:8] for sv in client.services))
+            has_text = client.services.get_characteristic(TG_WRITE) is not None
+            print(f"   Technogym-Textkanal (beb7705e): {'vorhanden' if has_text else 'nicht vorhanden'}")
             # Indications am Control Point zuerst einschalten, sonst lehnt FTMS Befehle ab.
             await client.start_notify(FTMS_CONTROL_POINT, self.on_cp)
+            if has_text and client.services.get_characteristic(TG_NOTIFY) is not None:
+                await client.start_notify(TG_NOTIFY, self.on_text)
             for uuid, handler in [
                 (FTMS_TREADMILL_DATA, self.on_data),
                 (FTMS_MACHINE_STATUS, self.on_status),
@@ -166,17 +204,28 @@ class Test:
                 + (f", Steigung {a.incline:.1f} %" if a.incline else "")
                 + f" → Stopp nach {a.seconds:.0f} s."
             )
+            init = INIT_TECHNOGYM if a.init == "technogym" else bytes([0x00])
+            print(f"Steuerung anfordern mit: {init.hex(' ')}"
+                  + (" · danach Textbefehle " + " ".join(TG_SETUP) if has_text and a.text_setup else ""))
+            await asyncio.sleep(1.5)
+            print(f"Live-Daten kommen an ({self.samples} bisher) – bis zur Bestätigung ohne Anzeige.")
             print("Neben dem Band stehen, Stopp-Taste/Not-Aus in Reichweite.")
             answer = await asyncio.to_thread(input, "Band jetzt starten? JA eingeben: ")
             if answer.strip() != "JA":
                 print("Abgebrochen, nichts gesendet.")
                 return
+            self.quiet = False
 
             try:
-                if not await self.send(bytes([0x00]), "Steuerung anfordern"):
+                if not await self.send(init, "Steuerung anfordern"):
                     print("❌ Steuerung nicht erteilt – Abbruch.")
                     return
                 self.running = True
+                await self.wait(0.8)
+                if has_text and a.text_setup:
+                    for command in TG_SETUP:
+                        await self.send_text(command)
+                        await self.wait(0.2)
                 if not await self.send(bytes([0x07]), "Start"):
                     print("⚠️  Start nicht bestätigt – versuche trotzdem das Zieltempo.")
                 await self.wait(2)
@@ -207,6 +256,10 @@ def main() -> None:
     p.add_argument("--incline", type=float, default=0.0, help=f"Steigung in %% (0–{MAX_INCLINE}, 0,5er-Schritte)")
     p.add_argument("--seconds", type=float, default=10.0, help=f"Laufzeit bis Stopp (höchstens {MAX_SECONDS})")
     p.add_argument("--record", help="Rohdaten als JSON-Lines speichern")
+    p.add_argument("--init", choices=["technogym", "plain"], default="technogym",
+                   help="Steuerung anfordern: technogym = 9-Byte-Init (Standard), plain = nur 0x00")
+    p.add_argument("--no-text-setup", dest="text_setup", action="store_false",
+                   help="keine Textbefehle über den Technogym-Kanal senden")
     a = p.parse_args()
     a.speed = max(0.8, min(MAX_SPEED, a.speed))
     a.step = max(0.0, min(MAX_SPEED - a.speed, a.step))
