@@ -134,6 +134,7 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
   const disabled = dev.phase === 'finished' || dev.phase === 'idle'
   const bridge = useDevices((s) => bridgeFor('myrun', s.bridges))
   const canControl = dev.status.simulated || !!bridge?.control
+  const bridgeError = useDevices((s) => (dev.status.simulated ? undefined : s.live.myrun?.control_error))
 
   const btn = compact
     ? 'flex h-14 w-14 items-center justify-center rounded-2xl bg-white/15 text-white backdrop-blur active:bg-white/30'
@@ -144,7 +145,7 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
 
   const speedRow = (
     <div className="flex items-center gap-2">
-      <RepeatButton label="1 km/h langsamer" className={bigBtn} disabled={disabled} onStep={() => nudge('myrun', -1, 0)}>
+      <RepeatButton label="Auf den nächsten ganzen km/h-Wert runter" className={bigBtn} disabled={disabled} onStep={() => nudge('myrun', -1, 0, true)}>
         −1
       </RepeatButton>
       <RepeatButton label="0,1 km/h langsamer" className={btn} disabled={disabled} onStep={() => nudge('myrun', -SPEED_STEP, 0)}>
@@ -157,7 +158,7 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
       <RepeatButton label="0,1 km/h schneller" className={btn} disabled={disabled} onStep={() => nudge('myrun', SPEED_STEP, 0)}>
         <Plus className="h-5 w-5" />
       </RepeatButton>
-      <RepeatButton label="1 km/h schneller" className={bigBtn} disabled={disabled} onStep={() => nudge('myrun', 1, 0)}>
+      <RepeatButton label="Auf den nächsten ganzen km/h-Wert hoch" className={bigBtn} disabled={disabled} onStep={() => nudge('myrun', 1, 0, true)}>
         +1
       </RepeatButton>
     </div>
@@ -179,9 +180,10 @@ export function TreadmillControl({ dev, compact = false }: { dev: DeviceLive; co
     </div>
   )
 
-  const error = c.error ? (
+  const errorText = c.error ?? bridgeError
+  const error = errorText ? (
     <div className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
-      {c.error.startsWith('Am Laufband') ? c.error : `Laufband reagiert nicht: ${c.error}`}
+      {errorText.startsWith('Am Laufband') ? errorText : `Laufband reagiert nicht: ${errorText}`}
     </div>
   ) : null
 

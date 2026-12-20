@@ -50,6 +50,12 @@ export function clampTarget(t: BeltTarget, maxSpeed: number): BeltTarget {
   return { speed: clampSpeed(t.speed, maxSpeed), incline: clampIncline(t.incline) }
 }
 
+/** Nächster ganzer km/h-Wert: aufwärts 0,8 → 1, 1,2 → 2, 2 → 3; abwärts 2,5 → 2, 2 → 1. */
+export function wholeSpeedStep(speed: number, dir: 1 | -1): number {
+  const eps = 1e-6
+  return dir > 0 ? Math.floor(speed + eps) + 1 : Math.ceil(speed - eps) - 1
+}
+
 export function sameTarget(a: BeltTarget | null, b: BeltTarget | null): boolean {
   if (!a || !b) return a === b
   return Math.abs(a.speed - b.speed) < 0.05 && Math.abs(a.incline - b.incline) < 0.25

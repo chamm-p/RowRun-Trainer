@@ -20,7 +20,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../auth/api'
 import { GhostRace } from '../components/GhostRace'
@@ -338,6 +338,7 @@ function DeviceState({ kind, bridge, ready }: { kind: DeviceKind; bridge: Bridge
         <div className="text-emerald-100/90">
           <b>{bridge.device?.name || device}</b> ist verbunden (Bridge {bridge.bridge}
           {bridge.simulated ? ', simuliert' : ''}). Die Werte kommen live vom Gerät.
+          {kind === 'myrun' && !bridge.simulated && <> Du kannst auch am Laufband Start drücken – die Einheit beginnt dann sofort.</>}
           {hr && hr.state !== 'off' && <> Puls: {hr.state === 'connected' ? hr.name : 'Sensor wird gesucht …'}</>}
         </div>
       </div>
@@ -384,6 +385,18 @@ function PreStart({ kind, workout }: { kind: DeviceKind; workout: Workout }) {
   }, [])
   const ready = !!bridge && bridge.state === 'connected' && !!reading && Date.now() - reading.received < 4000
   const locked = ready && !bridge?.control
+  // Start am Laufband (grün → rot) startet die Einheit ohne Countdown. Nur auf einen Wechsel
+  // reagieren, den wir gesehen haben – nicht auf ein Band, das beim Öffnen der Seite schon läuft.
+  const beltState = kind === 'myrun' ? reading?.belt_state : undefined
+  const lastBelt = useRef(beltState)
+  useEffect(() => {
+    if (!beltState) return // gerade neu verbunden (MyRun trennt beim Start kurz): letzten Stand behalten
+    const prev = lastBelt.current
+    lastBelt.current = beltState
+    if (beltState === 'running' && prev && prev !== 'running' && ready) {
+      start(kind, workout, { control: locked ? 'off' : control, countdown: false })
+    }
+  }, [beltState]) // eslint-disable-line react-hooks/exhaustive-deps
   const theme = THEME[kind]
   const multi = (workout.partsTotal ?? 1) > 1
   return (

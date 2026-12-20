@@ -14,7 +14,7 @@ import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
 import { kcalPerSecond, type Body } from './calories'
-import { bridgeFor, deviceReady, freshReading, setDeviceSession } from './devices'
+import { bridgeFor, deviceReady, freshReading, setDeviceSession, useDevices, type Reading } from './devices'
 import { createSim, stepSim, type SimState } from './simulator'
 import { announceBeep, countdownBeep } from './sound'
 import {
@@ -23,6 +23,7 @@ import {
   clampTarget,
   sameTarget,
   sendTreadmill,
+  wholeSpeedStep,
   type BeltTarget,
   type Control,
   type ControlMode,
@@ -61,7 +62,7 @@ interface LiveStore {
   devices: Record<DeviceKind, DeviceLive>
   simSpeed: number // Zeitraffer für die Simulation (1 = Echtzeit)
   setSimSpeed: (n: number) => void
-  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode }) => void
+  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode; countdown?: boolean }) => void
   pause: (kind: DeviceKind) => void
   resume: (kind: DeviceKind) => void
   stop: (kind: DeviceKind) => void
@@ -69,7 +70,8 @@ interface LiveStore {
   adjustLevel: (kind: DeviceKind, delta: number) => void
   retrySave: (kind: DeviceKind) => void
   setControlMode: (kind: DeviceKind, mode: ControlMode) => void
-  nudgeBelt: (kind: DeviceKind, dSpeed: number, dIncline: number) => void
+  /** whole: Tempo auf den nächsten ganzen km/h-Wert in Richtung von dSpeed */
+  nudgeBelt: (kind: DeviceKind, dSpeed: number, dIncline: number, whole?: boolean) => void
   stopBelt: (kind: DeviceKind) => void
 }
 
@@ -343,13 +345,11 @@ export const useLive = create<LiveStore>((set, get) => {
       }
     }
 
-    let stoppedOnBelt = false
     if (acc.source === 'bridge') {
       // Echte Werte: Zeit führt die App (pausierbar), Distanz kommt als Zählerstand vom Gerät.
       acc.t += dt
       if (control.mode === 'auto') control = autoControl(control, w, acc.t, dev.adjust, false, belt)
       const r = freshReading(kind)
-      stoppedOnBelt = kind === 'myrun' && control.mode !== 'off' && !!r?.belt_stopped
       if (r?.distance_m != null) {
         const d = r.distance_m
         // Zähler springt zurück (neues Workout am PM5, Band neu gestartet): neu aufsetzen.
@@ -395,12 +395,6 @@ export const useLive = create<LiveStore>((set, get) => {
 
     patch(kind, { current: sample, samples: [...dev.samples, ...fresh].slice(-MAX_SAMPLES), splits, control })
     if (sample && sample.t >= total) finish(kind)
-    else if (stoppedOnBelt) {
-      // Am Gerät gestoppt (Taste/Sicherheitsschlüssel): Einheit pausieren, nichts automatisch fortsetzen.
-      get().pause(kind)
-      const c = get().devices[kind].control
-      patch(kind, { control: { ...c, error: 'Am Laufband gestoppt – zum Weiterlaufen „Fortsetzen“ tippen' } })
-    }
   }
 
   const run = (kind: DeviceKind) => {
@@ -433,6 +427,16 @@ export const useLive = create<LiveStore>((set, get) => {
         control,
         status: { ...dev.status, bridge: bridgeFor(kind)?.bridge ?? dev.status.bridge, state: 'active', simulated: !real },
       })
+      const begin = () => {
+        clearCountdown(kind)
+        accs[kind] = newAcc(sources[kind] ?? 'sim') // Startzeit erst nach dem Countdown
+        const c = get().devices[kind].control
+        if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
+        patch(kind, { phase: 'running', countdown: null })
+        run(kind)
+      }
+      // Am Laufband gestartet: Das Band läuft schon, kein Countdown.
+      if (opts?.countdown === false) return begin()
       countdownBeep(COUNTDOWN_S)
       countdowns[kind] = setInterval(() => {
         const n = (get().devices[kind].countdown ?? 1) - 1
@@ -441,12 +445,7 @@ export const useLive = create<LiveStore>((set, get) => {
           patch(kind, { countdown: n })
           return
         }
-        clearCountdown(kind)
-        accs[kind] = newAcc(sources[kind] ?? 'sim') // Startzeit erst nach dem Countdown
-        const c = get().devices[kind].control
-        if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
-        patch(kind, { phase: 'running', countdown: null })
-        run(kind)
+        begin()
       }, 1000)
     },
     pause: (kind) => {
@@ -456,6 +455,7 @@ export const useLive = create<LiveStore>((set, get) => {
     },
     resume: (kind) => {
       const c = get().devices[kind].control
+      if (c.error) patch(kind, { control: { ...c, error: null } })
       if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
       const acc = accs[kind]
       if (acc) acc.lastDist = null // Weg während der Pause nicht mitzählen
@@ -490,7 +490,7 @@ export const useLive = create<LiveStore>((set, get) => {
         dev.control.target ?? fromBelt ?? (dev.workout ? planTarget(dev.workout, cur?.t ?? 0, dev.adjust) : null)
       patch(kind, { control: { mode, target, pending: null } })
     },
-    nudgeBelt: (kind, dSpeed, dIncline) => {
+    nudgeBelt: (kind, dSpeed, dIncline, whole = false) => {
       if (kind !== 'myrun') return
       const dev = get().devices[kind]
       if (dev.phase === 'finished' || dev.phase === 'idle') return
@@ -501,7 +501,8 @@ export const useLive = create<LiveStore>((set, get) => {
           : dev.workout
             ? planTarget(dev.workout, 0, dev.adjust)
             : { speed: 6, incline: 1 })
-      const target = clampTarget({ speed: base.speed + dSpeed, incline: base.incline + dIncline }, maxSpeed())
+      const speed = whole && dSpeed !== 0 ? wholeSpeedStep(base.speed, dSpeed > 0 ? 1 : -1) : base.speed + dSpeed
+      const target = clampTarget({ speed, incline: base.incline + dIncline }, maxSpeed())
       if (dev.phase === 'running') belt({ type: 'set', ...target })
       // Eingriff von Hand schaltet die Automatik ab
       patch(kind, { control: { mode: 'manual', target, pending: null } })
@@ -521,5 +522,37 @@ export const useLive = create<LiveStore>((set, get) => {
     retrySave: (kind) => {
       send(kind)
     },
+  }
+})
+
+// ───────────── Start, Pause und Ende am Laufband selbst ─────────────
+// Die Bridge meldet, ob das Band läuft (belt_state). Läuft eine Einheit mit echtem Laufband:
+//   Pause am Gerät → Einheit pausieren, Stopp am Gerät (zurück auf Grün) → Einheit beenden,
+//   Start am Gerät während der Pause → fortsetzen. Den Start aus dem Stand übernimmt PreStart.
+// Eigene Stopps der App (Pause, Ende) ändern die Phase vorher und lösen hier nichts aus.
+
+let beltPrev: Reading['belt_state']
+useDevices.subscribe((s) => {
+  const state = s.live.myrun?.belt_state
+  if (!state || state === beltPrev) return // fehlt = gerade neu verbunden, letzten Stand behalten
+  const prev = beltPrev
+  beltPrev = state
+  if (sources.myrun !== 'bridge') return
+  const live = useLive.getState()
+  const dev = live.devices.myrun
+  if (dev.phase === 'running' && prev === 'running') {
+    if (state === 'idle') live.stop('myrun')
+    else if (state === 'paused') {
+      live.pause('myrun')
+      const c = useLive.getState().devices.myrun.control
+      useLive.setState((st) => ({
+        devices: {
+          ...st.devices,
+          myrun: { ...st.devices.myrun, control: { ...c, error: 'Am Laufband pausiert – Start am Laufband oder „Fortsetzen“ tippen' } },
+        },
+      }))
+    }
+  } else if (dev.phase === 'paused' && state === 'running') {
+    live.resume('myrun')
   }
 })

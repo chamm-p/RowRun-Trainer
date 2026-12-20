@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 
 from . import protocol as p
-from .devices.control import BeltController
+from .devices.control import BeltController, BeltState
 
 
 def p16(v: int) -> bytes:
@@ -100,10 +100,34 @@ async def control() -> None:
     assert c.set_target(10, 1, None) == (10.0, 1.0)
 
 
+def belt_state() -> None:
+    """Läuft/pausiert/steht – aus der Laufzeit, wie die MyRun sie meldet."""
+    b = BeltState()
+    assert b.state(0) is None
+    b.on_elapsed(28, 0.0)  # Werte vom letzten Lauf, Laufzeit steht
+    b.on_elapsed(28, 1.0)
+    assert b.state(1.0) is None  # gerade verbunden: noch unklar
+    b.on_elapsed(28, 3.5)
+    assert b.state(3.5) == "idle"
+    b.on_elapsed(0, 10.0)  # am Gerät gestartet: Laufzeit beginnt neu
+    assert b.state(10.0) == "running"
+    b.on_elapsed(1, 11.0)
+    assert b.state(13.5) == "running"
+    assert b.state(14.5) == "idle"  # 3 s keine Änderung
+    b.on_elapsed(2, 15.0)
+    b.on_stopped(paused=True)
+    assert b.state(15.1) == "paused"
+    b.on_elapsed(3, 20.0)
+    assert b.state(20.0) == "running"
+    b.on_stopped(paused=False)
+    assert b.state(20.1) == "idle"
+
+
 def main() -> None:
     parsers()
     asyncio.run(control())
-    print("✅ Selbsttest bestanden (Parser, Erkennung, Laufband-Sicherheit, MyRun-Pakete)")
+    belt_state()
+    print("✅ Selbsttest bestanden (Parser, Erkennung, Laufband-Sicherheit, Bandzustand, MyRun-Pakete)")
 
 
 if __name__ == "__main__":

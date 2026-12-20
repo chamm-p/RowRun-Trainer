@@ -69,8 +69,10 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   unter Einstellungen → Geräte **Pausieren**, danach **Fortsetzen**.
 - **MyRun:** Die Steuerung (Manuell/Automatik) läuft über FTMS mit dem Technogym-Ablauf
   (getestet mit MyRun DCKA, Ablauf nach [myrun_diagnostics](https://github.com/kmoellenhoff/myrun_diagnostics)).
-  Den Lauf in der App starten, nicht am Gerät: Ein Start am Gerät trennt die Bluetooth-Verbindung.
-  Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
+  Start am Laufband (Taste grün → rot) startet die gewählte Einheit in der App ohne Countdown.
+  Die MyRun trennt dabei kurz die Bluetooth-Verbindung, die Bridge verbindet sich nach ein paar
+  Sekunden neu. Pause am Gerät pausiert die Einheit, Start am Gerät setzt sie fort, Stopp am Gerät
+  (zurück auf Grün) beendet und speichert sie. Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
   Direkter Test ohne App: `tools/zulu_control_test.py` (startet das Band, max. 3 km/h).
 
 ## Sicherheit der Laufbandsteuerung
@@ -79,9 +81,10 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
 - Tempo ändert sich höchstens um 1 km/h pro Sekunde (die Bridge fährt in Schritten an)
 - Befehle, die älter als 10 s sind, verwirft die Bridge
 - Bricht die Verbindung zum Mac ab, hält die Bridge den aktuellen Wert und ändert nichts mehr
-- Der Not-Aus am Laufband hat immer Vorrang. Stopp-Taste oder Sicherheitsschlüssel am Gerät
-  pausieren die Einheit in der App; die Bridge nimmt keine Tempo-Befehle mehr an, bis in der App
-  „Fortsetzen“ getippt wird
+- Der Not-Aus am Laufband hat immer Vorrang. Nach Stopp, Pause oder Sicherheitsschlüssel am Gerät
+  nimmt die Bridge keine Tempo-Befehle an, bis die App pausiert/beendet oder das Band am Gerät
+  wieder gestartet wird. Sie setzt nichts von sich aus fort.
+- Kann die Bridge einen Befehl nicht ans Band schreiben, zeigt die App „Laufband reagiert nicht: …“
 
 ## Aktualisieren
 

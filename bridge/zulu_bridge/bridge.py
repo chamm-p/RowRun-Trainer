@@ -35,6 +35,7 @@ LIVE_FIELDS = (
     "elapsed_s", "distance_m", "calories",
     "pace_s_per_500m", "watts", "spm", "drag_factor", "workout_state", "rowing_state",
     "speed_kmh", "pace_s_per_km", "incline_pct", "belt_stopped",
+    "belt_state", "control_error",
 )
 
 

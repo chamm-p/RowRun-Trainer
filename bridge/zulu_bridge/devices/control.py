@@ -38,10 +38,13 @@ class BeltController:
         bridge_max_speed: float,
         write: Callable[[float, float], Awaitable[None]],
         halt: Callable[[], Awaitable[None]],
+        on_error: Callable[[str | None], None] | None = None,
     ):
         self.bridge_max = bridge_max_speed
         self._write = write
         self._halt = halt
+        self._on_error = on_error or (lambda _e: None)
+        self.error: str | None = None
         self.target: tuple[float, float] | None = None
         self.setpoint: tuple[float, float] | None = None
         self.measured: tuple[float, float] = (0.0, 0.0)
@@ -96,6 +99,54 @@ class BeltController:
             try:
                 await self._write(*nxt)
                 self.setpoint = nxt
+                self._set_error(None)
             except Exception as e:  # noqa: BLE001
                 log.warning("Laufband-Befehl fehlgeschlagen: %s", e)
+                self._set_error(str(e) or type(e).__name__)
                 await asyncio.sleep(1)
+
+    def _set_error(self, error: str | None) -> None:
+        """Fehler beim Schreiben ans Band an die App melden (der Befehl selbst war schon bestätigt)."""
+        if error != self.error:
+            self.error = error
+            self._on_error(error)
+
+
+class BeltState:
+    """Läuft das Band? Aus der Laufzeit des Geräts abgeleitet, nicht aus dem Tempo.
+
+    Im Stand meldet die MyRun die Werte des letzten Laufs weiter, die Laufzeit steht dann still.
+    Startet man am Gerät, trennt die MyRun kurz die Verbindung; danach zählt die Laufzeit wieder.
+    Ergebnis: "running", "paused", "idle" oder None (noch unklar, gerade erst verbunden).
+    """
+
+    STILL_AFTER_S = 3.0
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._last: float | None = None
+        self._first_at = 0.0
+        self._changed_at = 0.0
+        self._paused = False
+
+    def on_elapsed(self, elapsed: float, now: float) -> None:
+        if self._last is None:
+            self._first_at = now
+        elif elapsed != self._last:
+            self._changed_at = now
+            self._paused = False
+        self._last = elapsed
+
+    def on_stopped(self, paused: bool) -> None:
+        """Gerät meldet Stopp oder Pause: sofort umschalten, nicht erst nach 3 s Stillstand."""
+        self._changed_at = 0.0
+        self._paused = paused
+
+    def state(self, now: float) -> str | None:
+        if self._changed_at and now - self._changed_at < self.STILL_AFTER_S:
+            return "running"
+        if self._last is None or (not self._changed_at and now - self._first_at < self.STILL_AFTER_S and not self._paused):
+            return None
+        return "paused" if self._paused else "idle"

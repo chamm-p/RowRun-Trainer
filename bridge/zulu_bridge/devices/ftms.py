@@ -18,7 +18,7 @@ from typing import Any
 
 from .. import protocol as p
 from . import Driver
-from .control import BeltController
+from .control import BeltController, BeltState
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,10 @@ class TreadmillBase(Driver):
 
     def __init__(self, bridge):
         super().__init__(bridge)
-        self.ctl = BeltController(bridge.cfg.max_speed_kmh, self._write, self._halt)
+        self.ctl = BeltController(
+            bridge.cfg.max_speed_kmh, self._write, self._halt,
+            on_error=lambda e: bridge.update({"control_error": e}),
+        )
 
     async def _write(self, speed: float, incline: float) -> None:
         raise NotImplementedError
@@ -74,6 +77,8 @@ class Treadmill(TreadmillBase):
         self._ack: asyncio.Future | None = None
         self._cp_lock = asyncio.Lock()
         self._own_stop_until = 0.0
+        self.belt = BeltState()
+        self._belt_state: str | None = None
 
     # ───────────── Befehle ─────────────
 
@@ -128,6 +133,7 @@ class Treadmill(TreadmillBase):
         if self.client is not None and self._started:
             self._own_stop_until = time.monotonic() + 5
             try:
+                await self._take_control()  # am Gerät gestartet: Steuerung erst jetzt anfordern
                 if self._incline:
                     await self._cp(p.ftms_set_incline(0), "Steigung 0")
             finally:
@@ -145,6 +151,8 @@ class Treadmill(TreadmillBase):
             self.client = client
             self._controlled = self._started = False
             self._incline = None
+            self.belt.reset()
+            self._belt_state = None
             cp = client.services.get_characteristic(p.FTMS_CONTROL_POINT)
             self.can_control = cp is not None and bool({"write", "write-without-response"} & set(cp.properties))
             self._technogym = client.services.get_characteristic(p.TG_TEXT_WRITE) is not None
@@ -163,7 +171,10 @@ class Treadmill(TreadmillBase):
                 if "speed_kmh" in s:
                     s["pace_s_per_km"] = 3600 / s["speed_kmh"] if s["speed_kmh"] > 0.5 else None
                 self.ctl.measured = (s.get("speed_kmh", self.ctl.measured[0]), s.get("incline_pct", self.ctl.measured[1]))
+                if "elapsed_s" in s:
+                    self.belt.on_elapsed(s["elapsed_s"], time.monotonic())
                 self.bridge.update(s)
+                self._publish_belt_state()
 
             if client.services.get_characteristic(p.FTMS_TREADMILL_DATA) is not None:
                 await client.start_notify(p.FTMS_TREADMILL_DATA, _safe(treadmill))
@@ -184,6 +195,21 @@ class Treadmill(TreadmillBase):
                 self.ctl.reset()
                 self.client = None
                 self._controlled = self._started = False
+
+    def _publish_belt_state(self) -> None:
+        state = self.belt.state(time.monotonic())
+        if state == self._belt_state:
+            return
+        if state == "running":
+            # Läuft, auch wenn am Gerät gestartet: kein zweites Start-Kommando schicken.
+            self._started = True
+            if self.ctl.blocked:
+                log.info("Am Laufband wieder gestartet – Steuerung frei")
+                self.ctl.blocked = None
+                self.bridge.update({"belt_stopped": False})
+        log.info("Laufband: %s", {"running": "läuft", "paused": "pausiert", "idle": "steht"}.get(state or "", "unklar"))
+        self._belt_state = state
+        self.bridge.update({"belt_state": state})
 
     def _rsc(self, _c, data: bytearray) -> None:
         b = bytes(data)
@@ -212,14 +238,19 @@ class Treadmill(TreadmillBase):
         if b[0] == p.MS_SAFETY_KEY:
             self._started = False
             self.device_stopped("Sicherheitsschlüssel gezogen")
+            self.belt.on_stopped(paused=False)
         elif b[0] == p.MS_STOPPED and own:
             self._own_stop_until = 0.0  # die Meldung zu unserem Stopp ist da; jede weitere kommt vom Gerät
+            self.belt.on_stopped(paused=False)
         elif b[0] == p.MS_STOPPED:
             self._started = False
-            self.device_stopped("Am Laufband gestoppt" if len(b) < 2 or b[1] == 1 else "Am Laufband pausiert")
+            paused = len(b) >= 2 and b[1] == 2
+            self.belt.on_stopped(paused=paused)
+            self.device_stopped("Am Laufband pausiert" if paused else "Am Laufband gestoppt")
         elif b[0] == p.MS_CONTROL_LOST:
             log.warning("Laufband hat die Steuerung entzogen")
             self._controlled = False
+        self._publish_belt_state()
 
 
 def _safe(handler):
