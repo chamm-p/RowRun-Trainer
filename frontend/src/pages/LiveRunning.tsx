@@ -133,7 +133,7 @@ function Tile({
   const inlineUnit = phone && !hero && !!unit && label.length <= 5
   const hideUnit = phone && !hero
   return (
-    <div className={clsx('flex min-w-0 flex-col justify-center rounded-2xl border border-line bg-panel/80', phone ? 'px-3 py-2' : 'px-4 py-3', className)}>
+    <div className={clsx('flex min-w-0 flex-col justify-start rounded-2xl border border-line bg-panel/80', phone ? 'px-3 py-2' : 'px-4 py-3', className)}>
       <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
         <span className="truncate">
           {label}
