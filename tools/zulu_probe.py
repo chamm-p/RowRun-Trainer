@@ -518,6 +518,17 @@ async def cmd_inspect(args: argparse.Namespace) -> None:
         sys.exit("Bitte eine Adresse oder --kind pm5|myrun|hr angeben.")
     device = await resolve(args, args.kind or "")
     report: dict[str, Any] = {"address": device.address, "name": device.name, "services": []}
+    try:
+        await _inspect_services(bleak, device, report)
+    except Exception as e:  # noqa: BLE001 – z. B. Trennung durch das Gerät beim Abbauen der Verbindung
+        print(f"⚠️  Verbindung endete mit Fehler: {type(e).__name__}: {e}")
+    if args.json and report["services"]:
+        Path(args.json).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.json).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"💾 Gespeichert: {args.json}")
+
+
+async def _inspect_services(bleak, device, report: dict[str, Any]) -> None:
     async with bleak.BleakClient(device) as client:
         print(f"🔗 Verbunden mit {device.address} {device.name or ''}\n")
         for service in client.services:
@@ -533,7 +544,10 @@ async def cmd_inspect(args: argparse.Namespace) -> None:
                     try:
                         value = bytes(await client.read_gatt_char(char))
                         c_rep["value_hex"] = value.hex()
-                        text = value.decode("utf-8", errors="strict") if value else ""
+                        try:
+                            text = value.decode("utf-8", errors="strict") if value else ""
+                        except UnicodeDecodeError:
+                            text = ""  # Binärwert, kein Text
                         shown = f'"{text}"' if text and text.isprintable() else value.hex()
                         line += f"\n        = {shown}"
                     except Exception as e:  # noqa: BLE001 – nur Diagnose
@@ -543,10 +557,6 @@ async def cmd_inspect(args: argparse.Namespace) -> None:
                 s_rep["characteristics"].append(c_rep)
             report["services"].append(s_rep)
             print()
-    if args.json:
-        Path(args.json).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.json).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"💾 Gespeichert: {args.json}")
 
 
 Subscription = tuple[str, str, Callable[[bytes], dict[str, Any]]]
