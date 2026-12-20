@@ -1,3 +1,4 @@
+import type { SessionAnalysis, SessionSeries } from './analysis'
 // Gemeinsames Datenformat. Entspricht den MQTT-Nachrichten `zulu/<bridge>/live` aus KONZEPT.md,
 // damit der Simulator später ohne Änderungen an der Oberfläche durch die echte Bridge ersetzt werden kann.
 
@@ -65,6 +66,9 @@ export interface SessionSummary {
   plan_session_id?: string | null
   part?: number | null
   is_assessment?: boolean
+  analysis?: SessionAnalysis | null
+  /** Kurven – nur in der Einzelansicht bzw. direkt nach dem Training */
+  series?: SessionSeries | null
 }
 
 /** Was nach dem Speichern zurückkommt. */

@@ -1,5 +1,6 @@
 import clsx from 'clsx'
-import { Flame, Heart } from 'lucide-react'
+import { ChevronRight, Flame, Heart } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { SessionSummary } from '../live/types'
 import { fmtDate, fmtKm, fmtMeters, fmtPace500, fmtSpeed, fmtTime } from '../lib/format'
 import { KindBadge } from './ui'
@@ -7,7 +8,7 @@ import { KindBadge } from './ui'
 export function SessionRow({ s }: { s: SessionSummary }) {
   const gap = s.ghost_gap_m
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-line bg-panel/80 p-3 md:p-4">
+    <Link to={`/history/${s.id}`} className="flex items-center gap-3 rounded-2xl border border-line bg-panel/80 p-3 transition hover:border-white/20 md:p-4">
       <KindBadge kind={s.kind} />
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium text-white">{s.title}</div>
@@ -48,6 +49,7 @@ export function SessionRow({ s }: { s: SessionSummary }) {
           {Math.abs(gap)} m
         </div>
       )}
-    </div>
+      <ChevronRight className="h-4 w-4 shrink-0 text-slate-600" />
+    </Link>
   )
 }

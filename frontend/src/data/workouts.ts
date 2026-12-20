@@ -10,6 +10,7 @@ export interface Step {
   free?: boolean // keine Vorgabe anzeigen (Einschätzungstest)
   hr_max?: number // Puls-Obergrenze (Abnehm-Pläne)
   warmup?: boolean // 2-min-Warm-up vor jeder Einheit
+  cooldown?: boolean // 2 min Auslaufen/Ausrudern am Ende: zur Ruhe kommen, Puls-Erholung messen
 }
 
 export type Intensity = 'locker' | 'mittel' | 'hart'
@@ -46,11 +47,42 @@ export function warmupStep(kind: DeviceKind): Step {
 
 const OWN_WARMUP = /^(ein(laufen|rudern|rollen)|warm)/i
 
-/** Eigenes Einlaufen/Einrudern am Anfang durch das einheitliche Warm-up ersetzen. */
+export const COOLDOWN_S = 120
+
+/** Jede Einheit endet mit 2 min locker: Laufen 5 km/h flach, Rudern leichte Züge. */
+export function cooldownStep(kind: DeviceKind): Step {
+  return kind === 'pm5'
+    ? { label: 'Ausrudern', duration_s: COOLDOWN_S, pace_s_per_500m: 180, spm: 18, cooldown: true }
+    : { label: 'Auslaufen', duration_s: COOLDOWN_S, speed_kmh: 5, incline_pct: 0, cooldown: true }
+}
+
+const OWN_COOLDOWN = /^(aus(laufen|rudern|rollen|gehen)|cool)/i
+
+/** Einheitliches Warm-up vorne und Auslaufen hinten; eigene Ein-/Auslauf-Abschnitte werden ersetzt. */
 export function withWarmup(w: Workout): Workout {
-  if (w.steps[0]?.warmup) return w
-  const rest = OWN_WARMUP.test(w.steps[0]?.label ?? '') ? w.steps.slice(1) : w.steps
-  return { ...w, steps: [warmupStep(w.kind), ...rest] }
+  let steps = w.steps
+  if (!steps[0]?.warmup) steps = [warmupStep(w.kind), ...(OWN_WARMUP.test(steps[0]?.label ?? '') ? steps.slice(1) : steps)]
+  const last = steps[steps.length - 1]
+  if (!last?.cooldown) steps = [...(OWN_COOLDOWN.test(last?.label ?? '') ? steps.slice(0, -1) : steps), cooldownStep(w.kind)]
+  return steps === w.steps ? w : { ...w, steps }
+}
+
+/** Planzeit, zu der das Auslaufen beginnt (null: Einheit ohne Auslaufen). */
+export function cooldownStart(w: Workout): number | null {
+  const last = w.steps[w.steps.length - 1]
+  return last?.cooldown ? workoutDuration(w) - last.duration_s : null
+}
+
+/**
+ * Planzeit zur Trainingszeit t. Das Auslaufen beginnt erst, wenn der Hauptteil geschafft ist
+ * (cooldownAt = Trainingszeit dieses Moments): Bis dahin bleibt der Plan im letzten Abschnitt,
+ * danach läuft er im Auslaufen weiter – egal ob man früher oder später ins Ziel kam.
+ */
+export function planTime(w: Workout, t: number, cooldownAt: number | null | undefined): number {
+  const cs = cooldownStart(w)
+  if (cs == null) return t
+  if (cooldownAt == null) return Math.min(t, cs - 0.05)
+  return cs + Math.max(0, t - cooldownAt)
 }
 
 // ───────────────────────────── Freies Training ─────────────────────────────
@@ -84,7 +116,7 @@ export function freeWorkout(kind: DeviceKind, g: FreeGoal): Workout {
     intensity: 'locker',
     freeSetup: true,
     goalDistance_m: g.mode === 'distance' ? g.distance_m : undefined,
-    steps: [warmupStep(kind), main],
+    steps: [warmupStep(kind), main, cooldownStep(kind)],
   }
 }
 
@@ -98,7 +130,7 @@ export const ASSESSMENTS: Record<DeviceKind, Workout> = {
     id: 'assess-row',
     kind: 'pm5',
     title: 'Einschätzungstest Rudern',
-    subtitle: '2 min Warm-up, dann 5 min normales Tempo',
+    subtitle: '2 min Warm-up, 5 min normales Tempo, 2 min locker',
     intensity: 'mittel',
     assessment: true,
     category: 'test',
@@ -106,23 +138,26 @@ export const ASSESSMENTS: Record<DeviceKind, Workout> = {
     steps: [
       { label: 'Warm-up', duration_s: 120, pace_s_per_500m: 165, spm: 18, free: true, warmup: true },
       { label: 'Test · normales Tempo', duration_s: 300, pace_s_per_500m: 140, spm: 22, free: true },
+      { ...cooldownStep('pm5'), free: true },
     ],
   },
   myrun: {
     id: 'assess-run',
     kind: 'myrun',
     title: 'Einschätzungstest Laufen',
-    subtitle: '2 min Warm-up, dann 5 min normales Tempo',
+    subtitle: '2 min Warm-up, 5 min normales Tempo, 2 min locker',
     intensity: 'mittel',
     assessment: true,
     category: 'test',
     steps: [
       { label: 'Warm-up', duration_s: 120, speed_kmh: 6.5, incline_pct: 0, free: true, warmup: true },
       { label: 'Test · normales Tempo', duration_s: 300, speed_kmh: 9, incline_pct: 1, free: true },
+      { ...cooldownStep('myrun'), free: true },
     ],
   },
 }
 export const ASSESS_WARMUP_S = 120
+export const ASSESS_TEST_S = 300
 
 interface PlanSessionLike {
   id: string

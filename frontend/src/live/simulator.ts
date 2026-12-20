@@ -2,7 +2,7 @@
 // Erzeugt plausible Werte für PM5 (Pace, Watt, Schlagzahl) und MyRun (Geschwindigkeit, Steigung)
 // inklusive Puls, der der Belastung verzögert folgt.
 
-import { pctAt, plannedDistanceAdj, scaleStep, stepAt, type Adjust, type Workout } from '../data/workouts'
+import { pctAt, plannedDistanceAdj, planTime, scaleStep, stepAt, type Adjust, type Workout } from '../data/workouts'
 import { kcalPerSecond, type Body } from './calories'
 import { RAMP_KMH_PER_S, type BeltTarget } from './treadmill'
 import type { DeviceKind, LiveSample } from './types'
@@ -27,6 +27,7 @@ const noise = (a: number) => (Math.random() * 2 - 1) * a
 export interface SimOptions {
   belt?: BeltTarget | null // Laufbandsteuerung aktiv: das Band fährt diese Werte an
   body?: Body | null
+  cooldownAt?: number | null // Planuhr: Auslaufen beginnt erst, wenn der Hauptteil geschafft ist
 }
 
 export function stepSim(
@@ -38,11 +39,11 @@ export function stepSim(
   opts: SimOptions = {},
 ): LiveSample {
   s.t += dt
-  const step = scaleStep(kind, stepAt(w, s.t).step, pctAt(adj, s.t))
+  const step = scaleStep(kind, stepAt(w, planTime(w, s.t, opts.cooldownAt)).step, pctAt(adj, s.t))
   s.drift = s.drift * 0.985 + noise(0.003)
   // Wie ein echter Sportler: Wer hinten liegt, legt zu; wer weit vorne liegt, nimmt etwas raus.
   const gap = s.distance - plannedDistanceAdj(w, s.t, adj)
-  const push = step.free ? 0 : Math.max(-0.04, Math.min(0.04, -gap / 400))
+  const push = step.free || step.cooldown ? 0 : Math.max(-0.04, Math.min(0.04, -gap / 400))
 
   if (kind === 'pm5') {
     const target = step.pace_s_per_500m ?? 130

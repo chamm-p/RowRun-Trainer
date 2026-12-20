@@ -30,6 +30,8 @@ MIGRATIONS = [
     "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS hr_sensor_mode VARCHAR(8) DEFAULT 'off'",
     "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS hr_sensor_name VARCHAR(120)",
     "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS hr_sensor_address VARCHAR(64)",
+    "ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS analysis JSON",
+    "ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS series JSON",
     "DROP TABLE IF EXISTS videos",  # YouTube-Bibliothek, ersetzt durch Videos von der NAS
 ]
 

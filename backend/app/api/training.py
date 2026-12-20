@@ -111,9 +111,18 @@ class SessionIn(BaseModel):
     test_avg_watts: float | None = None
     test_avg_speed_kmh: float | None = None
     test_avg_incline_pct: float | None = None
+    analysis: dict | None = None
+    series: dict | None = None
+
+    @model_validator(mode="after")
+    def _limit_series(self):
+        # Kurven: höchstens ~6 h bei 5 s Abstand, sonst verwerfen
+        if self.series and any(isinstance(v, list) and len(v) > 4500 for v in self.series.values()):
+            self.series = None
+        return self
 
 
-def session_out(s: TrainingSession) -> dict:
+def session_out(s: TrainingSession, with_series: bool = False) -> dict:
     return {
         "id": str(s.id),
         "kind": s.kind,
@@ -136,6 +145,8 @@ def session_out(s: TrainingSession) -> dict:
         "plan_session_id": str(s.plan_session_id) if s.plan_session_id else None,
         "part": s.part,
         "is_assessment": s.is_assessment,
+        "analysis": s.analysis,
+        **({"series": s.series} if with_series else {}),
     }
 
 
@@ -148,6 +159,29 @@ async def list_sessions(limit: int = 300, user: User = Depends(current_user), db
         .limit(min(1000, max(1, limit)))
     )
     return [session_out(s) for s in rows]
+
+
+@router.get("/sessions/{session_id}")
+async def get_session(session_id: uuid.UUID, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    s = await db.get(TrainingSession, session_id)
+    if not s or s.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Einheit nicht gefunden")
+    return session_out(s, with_series=True)
+
+
+@router.get("/fitness-score")
+async def fitness_score(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    profile = await get_profile(db, user)
+    resting, max_hr = hr_params(profile)
+    since = datetime.now(timezone.utc) - timedelta(days=400)
+    rows = list(
+        await db.scalars(
+            select(TrainingSession)
+            .where(TrainingSession.user_id == user.id, TrainingSession.started_at >= since)
+            .order_by(TrainingSession.started_at)
+        )
+    )
+    return fitness.score(rows, resting, max_hr, date.today())
 
 
 async def active_plan(db: AsyncSession, user: User) -> Plan | None:

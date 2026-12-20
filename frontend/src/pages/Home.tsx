@@ -4,6 +4,7 @@ import { Bluetooth, ChevronRight, Flame } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { SessionRow } from '../components/SessionRow'
 import { Card, KindBadge, SectionTitle, StatTile } from '../components/ui'
+import { FitnessTile } from '../components/FitnessScore'
 import { DEFAULT_WORKOUT } from '../data/workouts'
 import { useLive, type DeviceLive } from '../live/store'
 import type { DeviceKind, SessionSummary } from '../live/types'
@@ -91,6 +92,8 @@ export default function Home() {
       </header>
 
       <PlanTeaser />
+
+      <FitnessTile />
 
       {/* Geräte */}
       <section>

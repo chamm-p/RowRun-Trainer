@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import { Trophy } from 'lucide-react'
 import { Card, KindIcon, SectionTitle, StatTile } from '../components/ui'
+import { FitnessPanel } from '../components/FitnessScore'
 import type { SessionSummary } from '../live/types'
 import { fmtKm, fmtPace500, fmtSpeed, isoWeek, weekStart } from '../lib/format'
 import { useHistory } from '../store/history'
@@ -61,6 +62,8 @@ export default function Progress() {
         <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">Fortschritt</h1>
         <p className="mt-1 text-slate-400">Die letzten {WEEKS} Wochen</p>
       </header>
+
+      <FitnessPanel />
 
       <section>
         <SectionTitle

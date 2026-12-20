@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AuthGate, RequireAuth } from './auth/AuthGate'
 import Layout from './components/Layout'
 import HistoryPage from './pages/History'
+import SessionDetail from './pages/SessionDetail'
 import Home from './pages/Home'
 import Live from './pages/Live'
 import Login from './pages/Login'
@@ -28,6 +29,7 @@ export default function App() {
           <Route path="plan" element={<PlanPage />} />
           <Route path="train" element={<Train />} />
           <Route path="history" element={<HistoryPage />} />
+          <Route path="history/:id" element={<SessionDetail />} />
           <Route path="progress" element={<Progress />} />
           <Route path="settings" element={<Settings />} />
         </Route>

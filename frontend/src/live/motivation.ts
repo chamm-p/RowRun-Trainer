@@ -28,6 +28,13 @@ export function motivation(c: PhaseContext): string {
   const row = kind === 'pm5'
   const lines: string[][] = []
 
+  if (step.cooldown) {
+    return pick(
+      row
+        ? ['Geschafft! Jetzt locker ausrudern – wir messen, wie schnell dein Puls runtergeht.', 'Stark! 2 min ruhig rudern, tief durchatmen.']
+        : ['Geschafft! Jetzt locker auslaufen – wir messen, wie schnell dein Puls runtergeht.', 'Stark! 2 min gehen, tief durchatmen.'],
+    )
+  }
   if (prev?.warmup) {
     lines.push(
       row

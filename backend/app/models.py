@@ -87,6 +87,9 @@ class TrainingSession(Base):
     )
     part: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_assessment: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Auswertung (Pulszonen, Belastung, Erholung) und Kurven (alle 5 s) – von der App berechnet
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    series: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

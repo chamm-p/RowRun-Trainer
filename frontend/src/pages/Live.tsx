@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../auth/api'
 import { StepBar } from '../components/StepBar'
-import { Card, Chip, KindBadge, StatTile } from '../components/ui'
+import { Card, Chip, KindBadge } from '../components/ui'
 import {
   ASSESSMENTS,
   DEFAULT_WORKOUT,
@@ -26,7 +26,7 @@ import { useFeatures } from '../store/features'
 import { usePrefs } from '../store/prefs'
 import type { DeviceKind } from '../live/types'
 import { useIsPhone } from '../lib/device'
-import { fmtKm, fmtMeters, fmtMinutes, fmtPace500, fmtPaceKm, fmtSpeed, fmtTime } from '../lib/format'
+import { fmtKm, fmtMeters, fmtMinutes, fmtPace500, fmtPaceKm, fmtSpeed } from '../lib/format'
 import { INTENSITY_STYLE, THEME, kindFromPath } from '../lib/theme'
 import { useHistory } from '../store/history'
 import type { PlanSession } from '../store/plan'
@@ -34,6 +34,7 @@ import { fmtLevel, useProfile } from '../store/profile'
 import { VideoPicker } from '../components/VideoPicker'
 import { SafetyClipDialog } from '../components/SafetyClip'
 import { Running } from './LiveRunning'
+import { SessionReport } from '../components/SessionReport'
 
 export default function Live() {
   const { kind: path } = useParams()
@@ -680,28 +681,8 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         )}
       </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatTile label="Zeit" value={fmtTime(s.duration_s)} />
-        <StatTile label="Distanz" value={kind === 'pm5' ? fmtMeters(s.distance_m) : fmtKm(s.distance_m)} />
-        {kind === 'pm5' ? (
-          <>
-            <StatTile label="Ø Pace" value={fmtPace500(s.avg_pace_s_per_500m)} sub="pro 500 m" />
-            <StatTile label="Ø Leistung" value={`${s.avg_watts} W`} />
-          </>
-        ) : (
-          <>
-            <StatTile label="Ø Tempo" value={`${fmtSpeed(s.avg_speed_kmh)} km/h`} />
-            <StatTile label="Ø Pace" value={fmtPaceKm(s.avg_speed_kmh ? 3600 / s.avg_speed_kmh : undefined)} sub="pro km" />
-          </>
-        )}
-        <StatTile label="Ø Puls" value={s.avg_hr ?? '–'} sub={s.max_hr ? `max. ${s.max_hr}` : undefined} />
-        <StatTile label="Kalorien" value={`${s.calories} kcal`} />
-        <StatTile label="Splits" value={dev.splits.length} />
-        {workout.assessment ? (
-          <StatTile label="Art" value="Test" />
-        ) : (
-          <StatTile label="Abstand zum Plan" value={`${gap >= 0 ? '+' : '−'}${Math.abs(gap)} m`} />
-        )}
+      <div className="mt-6">
+        <SessionReport s={{ ...s, ghost_gap_m: workout.assessment ? null : s.ghost_gap_m }} />
       </div>
 
       <div className="mt-8 flex flex-col gap-3 sm:flex-row">

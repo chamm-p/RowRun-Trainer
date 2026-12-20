@@ -1,8 +1,11 @@
 import { create } from 'zustand'
 import { api } from '../auth/api'
 import {
+  ASSESS_TEST_S,
   ASSESS_WARMUP_S,
+  cooldownStart,
   pctAt,
+  planTime,
   plannedDistanceAdj,
   raceByDistance,
   scaleStep,
@@ -15,6 +18,8 @@ import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
 import { useFeatures } from '../store/features'
+import { useFitness } from '../store/fitness'
+import { Analyzer } from './analysis'
 import { kcalPerSecond, type Body } from './calories'
 import { bridgeFor, deviceReady, freshReading, setDeviceSession, useDevices, type Reading } from './devices'
 import { createSim, stepSim, type SimState } from './simulator'
@@ -59,6 +64,7 @@ export interface DeviceLive {
   countdown: number | null // Sekunden bis zum Start
   control: Control // Laufbandsteuerung (nur MyRun)
   goalBase: number | null // Strecke am Ende des Warm-ups (Ziel „Distanz“ zählt ab hier)
+  cooldownAt: number | null // Trainingszeit, ab der das Auslaufen läuft (Hauptteil geschafft)
 }
 
 interface LiveStore {
@@ -108,6 +114,8 @@ interface Acc {
   goalBase: number | null
   /** Abstand, als der Plan im Ziel war (negativ = dahinter); null, solange er unterwegs ist */
   ghostGap: number | null
+  cooldownAt: number | null
+  analyzer: Analyzer
 }
 
 const accs: Partial<Record<DeviceKind, Acc>> = {}
@@ -115,8 +123,11 @@ const timers: Partial<Record<DeviceKind, ReturnType<typeof setInterval>>> = {}
 const payloads: Partial<Record<DeviceKind, Record<string, unknown>>> = {}
 const sources: Partial<Record<DeviceKind, Source>> = {}
 
-function newAcc(source: Source): Acc {
+function newAcc(source: Source, kind: DeviceKind): Acc {
+  const p = useProfile.getState().profile
   return {
+    cooldownAt: null,
+    analyzer: new Analyzer(kind, p?.max_hr_effective ?? 185, p?.resting_hr_effective ?? 60),
     source,
     sim: createSim(),
     t: 0,
@@ -146,6 +157,7 @@ function initialDevice(kind: DeviceKind): DeviceLive {
     countdown: null,
     control: CONTROL_OFF,
     goalBase: null,
+    cooldownAt: null,
   }
 }
 
@@ -178,8 +190,8 @@ export function controlFor(w: Workout, canControl = !deviceReady(w.kind) || !!br
 }
 
 /** Vorgabe des Plans zur Zeit t (mit Stufe), auf die Grenzen des Laufbands begrenzt. */
-export function planTarget(w: Workout, t: number, adj: Adjust[]): BeltTarget {
-  const s = scaleStep('myrun', stepAt(w, Math.min(t, workoutDuration(w) - 0.1)).step, pctAt(adj, t))
+export function planTarget(w: Workout, t: number, adj: Adjust[], realT = t): BeltTarget {
+  const s = scaleStep('myrun', stepAt(w, Math.min(t, workoutDuration(w) - 0.1)).step, pctAt(adj, realT))
   return clampTarget({ speed: s.speed_kmh ?? 8, incline: s.incline_pct ?? 0 }, maxSpeed())
 }
 
@@ -188,12 +200,13 @@ function autoControl(
   c: Control,
   w: Workout,
   t: number,
+  cooldownAt: number | null,
   adj: Adjust[],
   quiet: boolean,
   send: (cmd: TreadmillCommand) => void,
 ): Control {
   // Blick 3 s voraus: So greift die Änderung genau zum Abschnittswechsel.
-  const want = planTarget(w, t + ANNOUNCE_S, adj)
+  const want = planTarget(w, planTime(w, t + ANNOUNCE_S, cooldownAt), adj, t)
   if (c.pending && t >= c.pending.at) {
     const { at: _at, ...target } = c.pending
     send({ type: 'set', ...target })
@@ -212,7 +225,7 @@ const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.le
 
 /** Mittelwerte nur über die Testminuten (nach dem Einrollen). */
 function testAverages(kind: DeviceKind, samples: LiveSample[]) {
-  const test = samples.filter((s) => s.t > ASSESS_WARMUP_S)
+  const test = samples.filter((s) => s.t > ASSESS_WARMUP_S && s.t <= ASSESS_WARMUP_S + ASSESS_TEST_S)
   const hr = avg(test.map((s) => s.hr).filter((h): h is number => h != null))
   const span = test.length ? test[test.length - 1].t - test[0].t : 0
   return {
@@ -251,6 +264,7 @@ export const useLive = create<LiveStore>((set, get) => {
     try {
       const result = await api<SaveResult>('/api/sessions', { body })
       useHistory.getState().add(result.session)
+      useFitness.getState().load().catch(() => {})
       patch(kind, { save: { state: 'saved', result } })
       delete payloads[kind]
       if (result.session.plan_session_id || result.assessment) usePlan.getState().load().catch(() => {})
@@ -306,6 +320,8 @@ export const useLive = create<LiveStore>((set, get) => {
           extra = { is_assessment: true, ...values }
         }
       }
+      const { series, analysis } = acc.analyzer.result()
+      summary = { ...summary, analysis, series }
       payloads[kind] = { ...summary, ...extra }
     }
     patch(kind, { phase: 'finished', summary, assessmentValid, status: { ...dev.status, state: 'offline' } })
@@ -326,23 +342,36 @@ export const useLive = create<LiveStore>((set, get) => {
     const b = body()
     const dt = TICK_MS / 1000
     const warmEnd = w.steps[0]?.warmup ? w.steps[0].duration_s : 0
-    // Rennen: fertig, wenn man selbst im Ziel ist (spätestens nach doppelter Planzeit).
-    // Ziel Strecke zählt ab dem Ende des Warm-ups.
-    const finishLine = raceByDistance(w) && !w.goalDistance_m ? plannedDistanceAdj(w, total, dev.adjust) : 0
-    const isDone = (s: LiveSample) =>
+    // Hauptteil geschafft, wenn man selbst im Ziel ist (spätestens nach doppelter Planzeit);
+    // Ziel Strecke zählt ab dem Ende des Warm-ups. Danach 2 min Auslaufen, dann ist Schluss.
+    const mainEnd = cooldownStart(w) ?? total
+    const cooldownLen = total - mainEnd
+    const race = raceByDistance(w)
+    const finishLine = race && !w.goalDistance_m ? plannedDistanceAdj(w, mainEnd, dev.adjust) : 0
+    const mainDone = (s: LiveSample) =>
       w.goalDistance_m
-        ? (acc.goalBase != null && s.distance_m - acc.goalBase >= w.goalDistance_m) || s.t >= total * 2
+        ? (acc.goalBase != null && s.distance_m - acc.goalBase >= w.goalDistance_m) || s.t >= mainEnd * 2
         : finishLine
-          ? s.distance_m >= finishLine || s.t >= total * 2
-          : s.t >= total
+          ? s.distance_m >= finishLine || s.t >= mainEnd * 2
+          : s.t >= mainEnd
+    const isDone = (s: LiveSample) =>
+      cooldownLen > 0 ? acc.cooldownAt != null && s.t - acc.cooldownAt >= cooldownLen : mainDone(s)
 
     const record = (sample: LiveSample) => {
       fresh.push(sample)
       if (acc.goalBase == null && sample.t >= warmEnd) acc.goalBase = sample.distance_m
-      if (acc.ghostGap == null && sample.t >= total && raceByDistance(w)) {
+      if (acc.cooldownAt == null && acc.ghostGap == null && sample.t >= mainEnd && race) {
+        // Der Plan ist im Ziel, man selbst noch nicht: Rückstand festhalten
         const line = w.goalDistance_m ? (acc.goalBase ?? 0) + w.goalDistance_m : finishLine
         acc.ghostGap = sample.distance_m - line
       }
+      if (cooldownLen > 0 && acc.cooldownAt == null && mainDone(sample)) {
+        acc.cooldownAt = sample.t
+        // Vor dem Plan im Ziel: Vorsprung festhalten
+        if (acc.ghostGap == null && race) acc.ghostGap = sample.distance_m - plannedDistanceAdj(w, sample.t, dev.adjust)
+      }
+      const pos = stepAt(w, planTime(w, sample.t, acc.cooldownAt))
+      acc.analyzer.add(sample, pos.step, pos.index, pos.step.hr_max ?? w.hrMax)
       if (sample.hr != null) {
         acc.hrSum += sample.hr
         acc.hrN++
@@ -378,7 +407,7 @@ export const useLive = create<LiveStore>((set, get) => {
     if (acc.source === 'bridge') {
       // Echte Werte: Zeit führt die App (pausierbar), Distanz kommt als Zählerstand vom Gerät.
       acc.t += dt
-      if (control.mode === 'auto') control = autoControl(control, w, acc.t, dev.adjust, false, belt)
+      if (control.mode === 'auto') control = autoControl(control, w, acc.t, acc.cooldownAt, dev.adjust, false, belt)
       const r = freshReading(kind)
       if (r?.distance_m != null) {
         const d = r.distance_m
@@ -411,12 +440,13 @@ export const useLive = create<LiveStore>((set, get) => {
       for (let i = 0; i < get().simSpeed; i++) {
         if (control.mode === 'auto') {
           const before = control.pending
-          control = autoControl(control, w, acc.sim.t, dev.adjust, i > 0, belt)
+          control = autoControl(control, w, acc.sim.t, acc.cooldownAt, dev.adjust, i > 0, belt)
           if (i > 0 && !before && control.pending) announceBeep(true) // im Zeitraffer trotzdem ankündigen
         }
         sample = stepSim(kind, w, acc.sim, dt, dev.adjust, {
           belt: control.mode !== 'off' ? control.target : null,
           body: b,
+          cooldownAt: acc.cooldownAt,
         })
         record(sample)
         if (isDone(sample)) break
@@ -429,6 +459,7 @@ export const useLive = create<LiveStore>((set, get) => {
       splits,
       control,
       goalBase: acc.goalBase,
+      cooldownAt: acc.cooldownAt,
     })
     if (sample && isDone(sample)) finish(kind)
   }
@@ -465,7 +496,7 @@ export const useLive = create<LiveStore>((set, get) => {
       })
       const begin = () => {
         clearCountdown(kind)
-        accs[kind] = newAcc(sources[kind] ?? 'sim') // Startzeit erst nach dem Countdown
+        accs[kind] = newAcc(sources[kind] ?? 'sim', kind) // Startzeit erst nach dem Countdown
         const c = get().devices[kind].control
         if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
         patch(kind, { phase: 'running', countdown: null })

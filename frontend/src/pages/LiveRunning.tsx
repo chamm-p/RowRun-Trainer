@@ -17,6 +17,8 @@ import {
   raceByDistance,
   scaleStep,
   stepAt,
+  cooldownStart,
+  planTime,
   workoutDuration,
   type Step,
   type Workout,
@@ -69,6 +71,12 @@ interface Figures {
   leftM: number | null
   /** Ziel ist eine Strecke (freies Training) */
   goal: boolean
+  /** Planzeit (hält am Ende des Hauptteils an, bis man im Ziel ist) */
+  pt: number
+  /** Auslaufen läuft */
+  cooldown: boolean
+  /** Plan ist im Ziel, man selbst noch nicht */
+  overtime: boolean
   hrColor?: string
   hrSub: string
 }
@@ -78,7 +86,9 @@ function useFigures(kind: DeviceKind, workout: Workout, dev: DeviceLive): Figure
   const cur = dev.current
   const t = cur?.t ?? 0
   const total = workoutDuration(workout)
-  const pos = stepAt(workout, t)
+  const pt = planTime(workout, t, dev.cooldownAt)
+  const mainEnd = cooldownStart(workout) ?? total
+  const pos = stepAt(workout, pt)
   const pct = pctAt(dev.adjust, t)
   const step = scaleStep(kind, pos.step, pct)
   const next = pos.next && scaleStep(kind, pos.next, pct)
@@ -87,7 +97,9 @@ function useFigures(kind: DeviceKind, workout: Workout, dev: DeviceLive): Figure
   const warm = workout.steps[0]?.warmup ? workout.steps[0].duration_s : 0
   const finish = workout.goalDistance_m
     ? (dev.goalBase ?? plannedDistanceAdj(workout, warm, dev.adjust)) + workout.goalDistance_m
-    : plannedDistanceAdj(workout, total, dev.adjust)
+    : plannedDistanceAdj(workout, mainEnd, dev.adjust)
+  const cooldown = dev.cooldownAt != null
+  const leftM = raceByDistance(workout) && !cooldown ? Math.max(0, finish - distance) : null
   const zone = hrZone(cur?.hr, maxHr)
   const over = !!workout.hrMax && (cur?.hr ?? 0) > workout.hrMax
   return {
@@ -100,7 +112,10 @@ function useFigures(kind: DeviceKind, workout: Workout, dev: DeviceLive): Figure
     distance,
     finish,
     goal: !!workout.goalDistance_m,
-    leftM: raceByDistance(workout) ? Math.max(0, finish - distance) : null,
+    leftM,
+    pt,
+    cooldown,
+    overtime: leftM != null && !workout.goalDistance_m && t >= mainEnd && leftM > 0,
     hrColor: over ? '#fb7185' : zone?.color,
     hrSub: over ? `über ${workout.hrMax}` : workout.hrMax ? `max ${workout.hrMax}` : zone ? `Zone ${zone.zone}` : 'kein Sensor',
   }
@@ -199,7 +214,7 @@ function useTiles(kind: DeviceKind, dev: DeviceLive, f: Figures, phone: boolean)
       phone={phone}
       label="Zeit"
       value={fmtTime(f.t)}
-      sub={f.leftM != null && (f.goal || f.t >= f.total) ? `noch ${run ? fmtKm(f.leftM) : fmtMeters(f.leftM)}` : `noch ${fmtTime(Math.max(0, f.total - f.t))}`}
+      sub={f.leftM != null && (f.goal || f.overtime) ? `noch ${run ? fmtKm(f.leftM) : fmtMeters(f.leftM)}` : `noch ${fmtTime(Math.max(0, f.total - f.pt))}`}
     />,
     <Tile
       key="hr"
@@ -241,7 +256,7 @@ function useTiles(kind: DeviceKind, dev: DeviceLive, f: Figures, phone: boolean)
 function PhaseCard({ kind, workout, f, phone }: { kind: DeviceKind; workout: Workout; f: Figures; phone: boolean }) {
   const theme = THEME[kind]
   const soon = f.next && f.pos.remaining <= 5
-  const overtime = f.leftM != null && !f.goal && f.t >= f.total && f.leftM > 0
+  const overtime = f.overtime
   return (
     <div className={clsx('rounded-2xl border bg-panel/80', soon ? 'border-white/40' : 'border-line', phone ? 'px-3 py-2' : 'px-4 py-3')}>
       <div className="flex items-center justify-between gap-3">
@@ -262,7 +277,7 @@ function PhaseCard({ kind, workout, f, phone }: { kind: DeviceKind; workout: Wor
           {f.next.label} · {targetLabel(kind, f.next)}
         </div>
       )}
-      {!phone && <StepBar workout={workout} progress={f.t / f.total} className="mt-2 h-6" />}
+      {!phone && <StepBar workout={workout} progress={f.pt / f.total} className="mt-2 h-6" />}
     </div>
   )
 }
@@ -296,6 +311,32 @@ function Trend({ kind, dev, f }: { kind: DeviceKind; dev: DeviceLive; f: Figures
           ]}
         />
       </div>
+    </div>
+  )
+}
+
+/** Auslaufen: Wie schnell fällt der Puls? (Grundlage für die Erholungs-Bewertung) */
+function CooldownPanel({ dev, phone }: { dev: DeviceLive; phone: boolean }) {
+  const at = dev.cooldownAt ?? 0
+  const before = dev.samples.filter((s) => s.t >= at - 15 && s.t <= at && s.hr != null).map((s) => s.hr!)
+  const start = before.length ? Math.max(...before) : null
+  const now = dev.current?.hr ?? null
+  const since = Math.max(0, (dev.current?.t ?? at) - at)
+  const drop = start != null && now != null ? start - now : null
+  return (
+    <div className={clsx('rounded-2xl border border-good/30 bg-good/5 text-center', phone ? 'p-3' : 'p-4')}>
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-good">Zur Ruhe kommen</div>
+      {start != null && now != null ? (
+        <>
+          <div className={clsx('mt-1 font-semibold tabular-nums text-white', phone ? 'text-2xl' : 'text-4xl')}>
+            {start} → {now}
+            <span className="ml-2 text-good">−{Math.max(0, drop ?? 0)}</span>
+          </div>
+          <div className="mt-1 text-xs text-slate-400">Puls seit Zieleinlauf ({fmtTime(since)}) · nach 1 min wird gemessen</div>
+        </>
+      ) : (
+        <div className="mt-1 text-sm text-slate-300">Locker weiter – mit Pulsgurt messen wir hier deine Erholung.</div>
+      )}
     </div>
   )
 }
@@ -345,15 +386,15 @@ function usePhaseToast(kind: DeviceKind, workout: Workout, dev: DeviceLive, f: F
         kind,
         prev,
         step: workout.steps[index],
-        left: 1 - f.t / f.total,
+        left: 1 - f.pt / f.total,
         gap: f.gap,
         vsLastRound: vs,
-        last: index === workout.steps.length - 1,
+        last: index === workout.steps.length - (workout.steps[workout.steps.length - 1]?.cooldown ? 2 : 1),
       }),
     })
   }, [index]) // eslint-disable-line react-hooks/exhaustive-deps
   // Plan ist im Ziel, du noch nicht: Endspurt ansagen
-  const overtime = f.leftM != null && !f.goal && f.t >= f.total && f.leftM > 0
+  const overtime = f.overtime
   useEffect(() => {
     if (!overtime || dev.phase !== 'running') return
     phaseChime()
@@ -650,7 +691,9 @@ export function Running({ kind, workout, dev }: { kind: DeviceKind; workout: Wor
   const showVideo = usePrefs((s) => s.showVideo)
   const withVideo = !phone && !!videoId && showVideo
 
-  const race = workout.assessment ? (
+  const race = f.cooldown ? (
+    <CooldownPanel dev={dev} phone={phone} />
+  ) : workout.assessment ? (
     <div className="flex items-center justify-center rounded-2xl border border-line bg-panel/80 p-3 text-center text-sm text-slate-300">
       {f.t < workout.steps[0].duration_s ? 'Warm-up – gleich beginnt der Test' : 'Normales Tempo halten – der Puls macht den Rest'}
     </div>
