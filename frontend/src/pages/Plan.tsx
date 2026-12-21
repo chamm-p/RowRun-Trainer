@@ -22,6 +22,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../auth/api'
+import { ExtrasLinks } from '../components/ExtrasLinks'
 import { Card, Chip, KindBadge, SectionTitle } from '../components/ui'
 import type { DeviceKind } from '../live/types'
 import { predictTime, goalLabel } from '../lib/fitness'
@@ -100,6 +101,7 @@ function FitnessSection({ profile }: { profile: Profile | null }) {
       <div className="grid gap-3 sm:grid-cols-2">
         {(['pm5', 'myrun'] as const).map((kind) => {
           const lvl = kind === 'pm5' ? profile?.level_row : profile?.level_run
+          const guess = lvl == null ? (kind === 'pm5' ? profile?.estimated_level_row : profile?.estimated_level_run) : null
           return (
             <Card key={kind} className="flex items-center gap-4">
               <KindBadge kind={kind} size="lg" />
@@ -110,6 +112,14 @@ function FitnessSection({ profile }: { profile: Profile | null }) {
                     <span className={clsx('text-3xl font-bold tabular-nums', THEME[kind].text)}>{fmtLevel(lvl)}</span>
                     <span className="text-sm text-slate-500">/ 10</span>
                   </div>
+                ) : guess != null ? (
+                  <>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="text-3xl font-bold tabular-nums text-slate-400">≈ {fmtLevel(guess)}</span>
+                      <span className="text-sm text-slate-500">/ 10</span>
+                    </div>
+                    <div className="text-xs text-slate-500">geschätzt, noch kein Test</div>
+                  </>
                 ) : (
                   <div className="font-semibold text-white">Noch kein Test</div>
                 )}
@@ -172,6 +182,23 @@ function presets(kind: DeviceKind, level: number | null, cap: number | null | un
   return [dt(2000, 0.95, 540), dt(2000, 0.91, 480), dt(5000, 0.95, 1500), ...common]
 }
 
+/** Ziele für beide Geräte zusammen. Strecken und Zeiten gibt es nur mit einem Gerät. */
+const NEUTRAL_PRESETS: Preset[] = [
+  { goal: { type: 'endurance' }, hint: 'Länger durchhalten, mit Intervallen und wachsenden langen Einheiten' },
+  { goal: { type: 'strength' }, hint: 'Kräftige Züge mit wenig Schlägen und Läufe bergauf' },
+  { goal: { type: 'weight_loss' }, hint: 'Ruhiger Puls, keine langen Einheiten, viel Steigung' },
+]
+
+const RAMP_LEVEL = 3 // wie im Backend (planner.RAMP_LEVEL)
+
+/** Welches Gerät bekommt in Plänen mit beiden Geräten einen sanften Einstieg? */
+function rampKind(profile: Profile | null): DeviceKind | null {
+  if (!profile) return null
+  if (profile.level_run == null || profile.level_run < RAMP_LEVEL) return 'myrun'
+  if (profile.level_row == null || profile.level_row < RAMP_LEVEL) return 'pm5'
+  return null
+}
+
 /** Empfohlene Mindestdauer in Wochen je Ziel. */
 function minWeeks(goal: Goal | null): number {
   if (goal?.type !== 'distance_time' || goal.kind !== 'myrun') return 2
@@ -218,11 +245,16 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
   const [useCustom, setUseCustom] = useState(false)
   const [targetDate, setTargetDate] = useState(addWeeks(10))
   const [days, setDays] = useState(3)
+  const [strength, setStrength] = useState(false)
+  const [stretch, setStretch] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const kinds = type ? KINDS_FOR[type] : []
+  const both = kinds.length > 1
   const missingTests = kinds.filter((k) => (k === 'pm5' ? !profile?.capacity_row : !profile?.capacity_run))
+  const noTest = !profile?.capacity_row && !profile?.capacity_run
+  const ramp = both ? rampKind(profile) : null
 
   const customGoal: Goal | null = useMemo(() => {
     const kind = kinds.includes(custom.kind) ? custom.kind : kinds[0]
@@ -248,7 +280,7 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
     setBusy(true)
     setError('')
     try {
-      setPlan(await api<Plan>('/api/plans', { body: { plan_type: type, goal: finalGoal, target_date: targetDate, days_per_week: days } }))
+      setPlan(await api<Plan>('/api/plans', { body: { plan_type: type, goal: finalGoal, target_date: targetDate, days_per_week: days, strength, stretch } }))
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -274,6 +306,7 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
               onClick={() => {
                 setType(t)
                 setGoal(null)
+                setUseCustom(false)
                 setCustom((c) => ({ ...c, kind: KINDS_FOR[t].includes(c.kind) ? c.kind : KINDS_FOR[t][0] }))
               }}
               className={clsx(
@@ -292,11 +325,18 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
           ))}
         </div>
         {type && missingTests.length > 0 && (
-          <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-amber-200">
-            Dafür brauchst du zuerst den Einschätzungstest{' '}
+          <div
+            className={clsx(
+              'mt-3 rounded-xl border p-3 text-sm',
+              noTest ? 'border-amber-400/30 bg-amber-400/5 text-amber-200' : 'border-line bg-panel-2/60 text-slate-300',
+            )}
+          >
+            {noTest
+              ? 'Dafür brauchst du zuerst einen Einschätzungstest: '
+              : 'Dein Level ist hier nur aus dem anderen Gerät geschätzt. Deine ersten ruhigen Einheiten mit Puls korrigieren es. Genauer wird es mit dem Test '}
             {missingTests.map((k, i) => (
               <span key={k}>
-                {i > 0 && ' und '}
+                {i > 0 && ' oder '}
                 <Link to={`/live/${THEME[k].path}?assess=1`} className="font-semibold underline">
                   {THEME[k].label}
                 </Link>
@@ -307,17 +347,46 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
         )}
       </WizardStep>
 
-      {type && missingTests.length === 0 && (
+      {type && !noTest && (
         <>
           <WizardStep n={2} title="Was ist dein Ziel?" done={!!finalGoal}>
             <div className="space-y-4">
-              {kinds.map((kind) => {
-                const cap = kind === 'pm5' ? profile?.capacity_row : profile?.capacity_run
+              {both && (
+                <>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {NEUTRAL_PRESETS.map((p) => (
+                      <button
+                        key={p.goal.type}
+                        onClick={() => setGoal(p.goal)}
+                        className={clsx(
+                          'flex flex-col items-start justify-start rounded-xl border p-3 text-left transition',
+                          sameGoal(goal, p.goal) ? 'border-row/60 bg-row/10' : 'border-line bg-panel-2/60 hover:border-slate-600',
+                        )}
+                      >
+                        <span className="font-medium text-white">{goalLabel(p.goal)}</span>
+                        <span className="mt-0.5 text-xs text-slate-400">{p.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Für eine Strecke in einer bestimmten Zeit, zum Beispiel 5 km, wähle oben Rudern oder Laufen.
+                  </p>
+                  {ramp && (
+                    <p className="rounded-xl border border-line bg-panel-2/60 p-3 text-sm text-slate-300">
+                      <span className={clsx('font-semibold', THEME[ramp].text)}>Sanfter Einstieg beim {THEME[ramp].label}:</span>{' '}
+                      Es beginnt mit etwa einem Viertel der Zeit und wächst bis Woche 7 auf die Hälfte.{' '}
+                      {ramp === 'myrun' && 'In den ersten vier Wochen wechseln sich Traben und Gehen ab, damit sich Sehnen und Gelenke gewöhnen.'}
+                    </p>
+                  )}
+                </>
+              )}
+              {!both && kinds.map((kind) => {
+                const cap = kind === 'pm5' ? profile?.capacity_row ?? profile?.estimated_row : profile?.capacity_run ?? profile?.estimated_run
+                const lvl = kind === 'pm5' ? profile?.level_row ?? profile?.estimated_level_row : profile?.level_run ?? profile?.estimated_level_run
                 return (
                   <div key={kind}>
-                    {kinds.length > 1 && <div className={clsx('mb-2 text-sm font-semibold', THEME[kind].text)}>{THEME[kind].label}</div>}
                     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {presets(kind, kind === 'pm5' ? profile?.level_row ?? null : profile?.level_run ?? null, cap).map((p) => {
+                      {presets(kind, lvl ?? null, cap).map((p) => {
                         const predicted = p.goal.type === 'distance_time' && cap ? predictTime(kind, cap, p.goal.distance_m) : null
                         const ratio = predicted && p.goal.type === 'distance_time' ? predicted / p.goal.time_s : null
                         return (
@@ -347,20 +416,13 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
                 )
               })}
 
-              <div className={clsx('rounded-xl border p-3', useCustom ? 'border-row/60 bg-row/5' : 'border-line')}>
+              {!both && <div className={clsx('rounded-xl border p-3', useCustom ? 'border-row/60 bg-row/5' : 'border-line')}>
                 <button onClick={() => setUseCustom(!useCustom)} className="flex w-full items-center justify-between text-left">
                   <span className="font-medium text-white">Eigenes Ziel</span>
                   <ChevronDown className={clsx('h-4 w-4 text-slate-400 transition', useCustom && 'rotate-180')} />
                 </button>
                 {useCustom && (
                   <div className="mt-3 flex flex-wrap items-end gap-3">
-                    {kinds.length > 1 && (
-                      <Segmented
-                        value={custom.kind}
-                        options={kinds.map((k) => ({ value: k, label: THEME[k].label }))}
-                        onChange={(v) => setCustom({ ...custom, kind: v as DeviceKind })}
-                      />
-                    )}
                     <Segmented
                       value={custom.mode}
                       options={[
@@ -384,7 +446,7 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
                     )}
                   </div>
                 )}
-              </div>
+              </div>}
             </div>
           </WizardStep>
 
@@ -429,8 +491,8 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
               </p>
             ) : (
               <p className="mt-3 text-sm text-slate-400">
-                Jede Woche: 1 × {kinds.includes('myrun') ? 'Intervalle, Tempo- oder Hügellauf' : 'Intervalle'}, 1 × lange
-                Einheit{days > 2 ? `, ${days - 2} × ruhiger Ausgleich` : ''}. Jede 4. Woche ist zur Erholung leichter.
+                Jede Woche: {finalGoal?.type === 'strength' ? `${days > 3 ? 2 : 1} × Kraftintervalle` : <>1 × {kinds.includes('myrun') ? 'Intervalle, Tempo- oder Hügellauf' : 'Intervalle'}</>}, 1 × lange
+                Einheit{days > 2 ? `, ${finalGoal?.type === 'strength' ? 1 : days - 2} × ruhiger Ausgleich` : ''}. Jede 4. Woche ist zur Erholung leichter.
                 Laufband-Einheiten haben Steigung (lange Läufe wellig mit 1–3 %).
               </p>
             )}
@@ -439,6 +501,18 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
                 Für dieses Ziel sind mindestens {minWeeks(finalGoal)} Wochen Vorbereitung sinnvoll.
               </p>
             )}
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              <Toggle
+                on={strength}
+                onChange={setStrength}
+                title="Kraft nach der Einheit"
+                text={`${finalGoal?.type === 'strength' ? 'Nach jeder ruhigen Einheit' : '2× pro Woche'}, ca. 10 min: Kniebeugen, Liegestütze, Plank … Nie nach harten Einheiten.`}
+              />
+              <Toggle on={stretch} onChange={setStretch} title="Dehnen am Ende" text="Nach jeder Einheit ca. 4 min, passend zum Gerät." />
+            </div>
+            <Link to="/exercises" className="mt-2 inline-block text-xs text-slate-400 underline hover:text-white">
+              Alle Übungen ansehen
+            </Link>
           </WizardStep>
 
           <WizardStep n={4} title="Plan erstellen">
@@ -455,6 +529,26 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
         </>
       )}
     </Card>
+  )
+}
+
+function Toggle({ on, onChange, title, text }: { on: boolean; onChange: (v: boolean) => void; title: string; text: string }) {
+  return (
+    <button
+      onClick={() => onChange(!on)}
+      className={clsx(
+        'flex items-start gap-3 rounded-xl border p-3 text-left transition',
+        on ? 'border-row/60 bg-row/10' : 'border-line bg-panel-2/60 hover:border-slate-600',
+      )}
+    >
+      <span className={clsx('mt-0.5 flex h-5 w-9 shrink-0 rounded-full p-0.5 transition', on ? 'bg-row' : 'bg-white/15')}>
+        <span className={clsx('h-4 w-4 rounded-full bg-white transition', on && 'translate-x-4')} />
+      </span>
+      <span>
+        <span className="block font-medium text-white">{title}</span>
+        <span className="block text-xs text-slate-400">{text}</span>
+      </span>
+    </button>
   )
 }
 
@@ -496,6 +590,24 @@ function SmallInput({ label, value, onChange, placeholder }: { label: string; va
 
 function GoalProgress({ plan }: { plan: Plan }) {
   const gs = plan.goal_status
+  if (gs.levels) {
+    return (
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        {gs.levels.map((l) => (
+          <div key={l.kind} className="rounded-xl bg-ink/40 p-3">
+            <div className="text-xs text-slate-400">Level {THEME[l.kind].label}</div>
+            <div className={clsx('text-2xl font-bold tabular-nums', THEME[l.kind].text)}>{fmtLevel(l.now)}</div>
+            <div className="text-xs text-slate-500">zu Beginn {fmtLevel(l.start)}</div>
+          </div>
+        ))}
+        {plan.goal.ramp && plan.current_week < 6 && (
+          <p className="col-span-2 text-xs text-slate-400">
+            Sanfter Einstieg beim {THEME[plan.goal.ramp.kind].label}: Der Anteil wächst bis Woche 7 auf die Hälfte.
+          </p>
+        )}
+      </div>
+    )
+  }
   if (gs.predicted_s && gs.goal_s) {
     const reached = gs.predicted_s <= gs.goal_s
     return (
@@ -624,6 +736,11 @@ function SessionLine({ ps, startable }: { ps: PlanSession; startable: boolean })
           {fmtMinutes(sessionMinutes(ps))} · {ps.parts[0].subtitle}
           {ps.parts_done > 0 && ps.status === 'planned' ? ` · Teil ${ps.parts_done}/${ps.parts.length} erledigt` : ''}
         </div>
+        {startable && (
+          <div className="mt-1.5">
+            <ExtrasLinks psId={ps.id} part={ps.parts.length - 1} after={ps.parts[ps.parts.length - 1].after} />
+          </div>
+        )}
       </div>
       <Chip className={clsx('hidden sm:inline-flex', INTENSITY_STYLE[ps.parts[0].intensity])}>{CATEGORY_LABEL[ps.category]}</Chip>
       {startable && ps.status === 'planned' && (
@@ -822,7 +939,7 @@ function PlanOverview({ plan }: { plan: Plan }) {
                       {deload && <span className="ml-2 text-xs font-normal text-emerald-300">Erholungswoche</span>}
                       {week === plan.weeks - 1 && (
                         <span className="ml-2 text-xs font-normal text-amber-300">
-                          {plan.goal.type === 'weight_loss' ? 'Letzte Woche' : 'Zielwoche'}
+                          {['weight_loss', 'endurance', 'strength'].includes(plan.goal.type) ? 'Letzte Woche' : 'Zielwoche'}
                         </span>
                       )}
                     </div>
@@ -907,6 +1024,7 @@ export function NextSessionCard({ ps, ahead = false }: { ps: PlanSession; ahead?
               ))}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
+              <ExtrasLinks psId={ps.id} part={ps.parts.length - 1} after={ps.parts[ps.parts.length - 1].after} />
               <Chip className="bg-white/10 text-slate-200">{fmtMinutes(sessionMinutes(ps))}</Chip>
               <Chip className={INTENSITY_STYLE[ps.parts[0].intensity]}>{ps.parts[0].intensity}</Chip>
             </div>

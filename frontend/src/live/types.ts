@@ -41,7 +41,7 @@ export interface DeviceStatus {
 
 export type Category =
   | 'easy' | 'long' | 'interval' | 'goal' | 'test'
-  | 'hill' | 'tempo' | 'calm' | 'calm_long' | 'incline'
+  | 'hill' | 'tempo' | 'calm' | 'calm_long' | 'incline' | 'power'
 
 /** Eine gespeicherte Einheit (so wie sie das Backend liefert). */
 export interface SessionSummary {

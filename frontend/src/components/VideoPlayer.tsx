@@ -118,7 +118,7 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
         playsInline
         preload="auto"
         onLoadedMetadata={onLoaded}
-        onError={() => setError('Das Video konnte nicht geladen werden. Ist die NAS erreichbar?')}
+        onError={() => setError('Das Video lässt sich nicht abspielen. Entweder ist die NAS nicht erreichbar, oder dieses Gerät kann das Format nicht (am sichersten: MP4 mit H.264).')}
         className={clsx('block w-full bg-black object-cover', expanded || fill ? 'h-full' : 'aspect-video')}
       />
 

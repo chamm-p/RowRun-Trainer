@@ -16,6 +16,11 @@ export interface Profile {
   capacity_run: number | null
   level_row: number | null
   level_run: number | null
+  /** Ohne Test aus dem anderen Gerät geschätzt, sonst null */
+  estimated_row: number | null
+  estimated_run: number | null
+  estimated_level_row: number | null
+  estimated_level_run: number | null
 }
 
 interface ProfileStore {

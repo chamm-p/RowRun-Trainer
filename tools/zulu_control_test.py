@@ -2,7 +2,7 @@
 """Steuertest für ein FTMS-Laufband (Technogym MyRun) – startet das Band wirklich!
 
     .venv/bin/python zulu_control_test.py [ADRESSE] [--speed 1.0] [--step 0.5] [--incline 0] [--seconds 10]
-                                          [--init technogym|plain] [--no-text-setup]
+                                          [--init technogym|plain] [--no-text-setup] [--joystick 0|1]
 
 Ablauf (nach https://github.com/kmoellenhoff/myrun_diagnostics):
   1. verbinden, Live-Daten, Gerätestatus und Antworten des Control Points abonnieren
@@ -14,6 +14,10 @@ Ablauf (nach https://github.com/kmoellenhoff/myrun_diagnostics):
   6. nach der Hälfte der Zeit Tempo um --step erhöhen (Test einer Tempoänderung)
   7. optional Steigung setzen (--incline, höchstens 2 %)
   8. nach --seconds (höchstens 30) Stopp senden und 6 s weiter beobachten
+
+Hebel am Laufband: Unklar ist, ob @RJSK_EN/@LJSK_EN die Hebel (rechts/links) bei App-Steuerung
+freigeben (1) oder sperren (0). Zum Ausprobieren --joystick 0 bzw. 1 und --seconds 30 nehmen, dann
+während des Laufs die Hebel bewegen und auf die Meldungen "Tempo"/"Steigung" achten.
 
 Sicherheit: Tempo höchstens 3 km/h, Steigung höchstens 2 %. Bei Strg+C, Fehlern oder Ablauf
 wird Stopp gesendet. Reißt die Verbindung ab, kann das Band weiterlaufen: dann am Gerät stoppen.
@@ -223,7 +227,10 @@ class Test:
                 self.running = True
                 await self.wait(0.8)
                 if has_text and a.text_setup:
-                    for command in TG_SETUP:
+                    setup = TG_SETUP if a.joystick is None else [
+                        c.replace(" 1#", f" {a.joystick}#") if "JSK_EN" in c else c for c in TG_SETUP
+                    ]
+                    for command in setup:
                         await self.send_text(command)
                         await self.wait(0.2)
                 if not await self.send(bytes([0x07]), "Start"):
@@ -260,6 +267,8 @@ def main() -> None:
                    help="Steuerung anfordern: technogym = 9-Byte-Init (Standard), plain = nur 0x00")
     p.add_argument("--no-text-setup", dest="text_setup", action="store_false",
                    help="keine Textbefehle über den Technogym-Kanal senden")
+    p.add_argument("--joystick", type=int, choices=[0, 1], default=None,
+                   help="Wert für @RJSK_EN/@LJSK_EN (Hebel am Laufband), Standard 1")
     a = p.parse_args()
     a.speed = max(0.8, min(MAX_SPEED, a.speed))
     a.step = max(0.0, min(MAX_SPEED - a.speed, a.step))

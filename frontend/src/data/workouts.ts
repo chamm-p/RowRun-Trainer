@@ -10,6 +10,8 @@ export interface Step {
   free?: boolean // keine Vorgabe anzeigen (Einschätzungstest)
   hr_max?: number // Puls-Obergrenze (Abnehm-Pläne)
   warmup?: boolean // 2-min-Warm-up vor jeder Einheit
+  ramp_from_kmh?: number // Laufen: langsam anfangen und in 0,5er-Schritten auf speed_kmh steigern
+  ramp_s?: number // Dauer dieses Anstiegs
   cooldown?: boolean // 2 min Auslaufen/Ausrudern am Ende: zur Ruhe kommen, Puls-Erholung messen
 }
 
@@ -31,6 +33,7 @@ export interface Workout {
   nextKind?: DeviceKind // Kombi-Mix: Gerät für den nächsten Teil
   hrMax?: number // Puls-Obergrenze (Abnehm-Pläne)
   freeSetup?: boolean // freies Training: Ziel (Distanz/Dauer, Pace) wird vor dem Start abgefragt
+  after?: import('../store/extras').Extras // Plan: Kraft und Dehnen nach der Einheit
   goalDistance_m?: number // Ziel ist eine Strecke (nach dem Warm-up): Ende, sobald sie geschafft ist
 }
 
@@ -38,11 +41,20 @@ export interface Workout {
 
 export const WARMUP_S = 120
 
-/** Jede Einheit beginnt mit 2 min Warm-up: Laufen 6,5 km/h flach, Rudern leichte Züge. */
+/** Jede Einheit beginnt mit 2 min Warm-up: Laufen von 4 auf 6,5 km/h flach, Rudern leichte Züge. */
 export function warmupStep(kind: DeviceKind): Step {
   return kind === 'pm5'
     ? { label: 'Warm-up', duration_s: WARMUP_S, pace_s_per_500m: 165, spm: 18, warmup: true }
-    : { label: 'Warm-up', duration_s: WARMUP_S, speed_kmh: 6.5, incline_pct: 0, warmup: true }
+    : { label: 'Warm-up', duration_s: WARMUP_S, speed_kmh: 6.5, incline_pct: 0, warmup: true, ...WARMUP_RAMP }
+}
+
+const WARMUP_RAMP = { ramp_from_kmh: 4, ramp_s: 75 } // 4 → 6,5 km/h, alle 15 s +0,5
+
+/** Tempo eines Abschnitts nach ``elapsed`` Sekunden (mit Anstieg im Warm-up). */
+export function rampedSpeed(s: Step, elapsed: number): number | undefined {
+  if (s.speed_kmh == null || s.ramp_from_kmh == null || !s.ramp_s || elapsed >= s.ramp_s) return s.speed_kmh
+  const steps = Math.max(1, Math.round((s.speed_kmh - s.ramp_from_kmh) / 0.5))
+  return Math.min(s.speed_kmh, s.ramp_from_kmh + 0.5 * Math.floor((Math.max(0, elapsed) / s.ramp_s) * steps))
 }
 
 const OWN_WARMUP = /^(ein(laufen|rudern|rollen)|warm)/i
@@ -150,7 +162,7 @@ export const ASSESSMENTS: Record<DeviceKind, Workout> = {
     assessment: true,
     category: 'test',
     steps: [
-      { label: 'Warm-up', duration_s: 120, speed_kmh: 6.5, incline_pct: 0, free: true, warmup: true },
+      { label: 'Warm-up', duration_s: 120, speed_kmh: 6.5, incline_pct: 0, free: true, warmup: true, ...WARMUP_RAMP },
       { label: 'Test · normales Tempo', duration_s: 300, speed_kmh: 9, incline_pct: 1, free: true },
       { ...cooldownStep('myrun'), free: true },
     ],
@@ -170,6 +182,7 @@ interface PlanSessionLike {
     steps: Step[]
     damper?: number
     hr_max?: number
+    after?: import('../store/extras').Extras
   }[]
 }
 
@@ -190,6 +203,7 @@ export function workoutFromPart(ps: PlanSessionLike, part: number): Workout | un
     part,
     partsTotal: ps.parts.length,
     nextKind: ps.parts[part + 1]?.kind,
+    after: p.after,
   })
 }
 

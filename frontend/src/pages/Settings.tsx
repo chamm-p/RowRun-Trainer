@@ -287,6 +287,7 @@ interface VideoSourceForm {
   server: string
   share: string
   folder: string
+  folder_row: string
   username: string
   password: string
   password_set: boolean
@@ -312,10 +313,16 @@ function VideoSourceSettings() {
     setBusy('test')
     setMessage(null)
     try {
-      const r = await api<{ ok: boolean; error?: string; count?: number; examples?: string[] }>('/api/settings/videos/test', { body })
+      const r = await api<{
+        ok: boolean
+        error?: string
+        counts?: { myrun: number; pm5: number }
+        errors?: { myrun?: string; pm5?: string }
+      }>('/api/settings/videos/test', { body })
+      const part = (label: string, k: 'myrun' | 'pm5') => `${label}: ${r.errors?.[k] ?? `${r.counts?.[k] ?? 0} Videos`}`
       setMessage(
-        r.ok
-          ? { ok: true, text: `Verbunden – ${r.count} Video${r.count === 1 ? '' : 's'} gefunden${r.examples?.length ? `: ${r.examples.join(', ')}` : ''}.` }
+        r.counts
+          ? { ok: r.ok, text: `Mit der NAS verbunden.\n${part('Laufen', 'myrun')}\n${part('Rudern', 'pm5')}` }
           : { ok: false, text: r.error ?? 'Fehler' },
       )
     } catch (e) {
@@ -346,23 +353,26 @@ function VideoSourceSettings() {
     <section>
       <SectionTitle>
         <span className="inline-flex items-center gap-2">
-          <Film className="h-4 w-4" /> Laufvideos (NAS)
+          <Film className="h-4 w-4" /> Trainingsvideos (NAS)
         </span>
       </SectionTitle>
       <Card className="space-y-4">
         <p className="text-sm text-slate-400">
-          Videos aus einer Freigabe auf der NAS (SMB). Die App zeigt alle mp4-, m4v- und mov-Dateien im Ordner und in
-          Unterordnern. Steht das Tempo im Dateinamen (z. B. „Rheinufer_10,5kmh.mp4“), wird es übernommen.
+          Videos aus einer Freigabe auf der NAS (SMB). Die App zeigt alle mp4-, m4v-, mov- und webm-Dateien im Ordner und in
+          Unterordnern, beim Laufen die Laufvideos, beim Rudern die Ruder-Videos. Steht das Tempo im Dateinamen (z. B. „Rheinufer_10,5kmh.mp4“), wird es übernommen.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="NAS (Name oder IP)" hint="Auch „smb://nas/freigabe/ordner“ zum Einfügen.">
             <input value={form.server} onChange={(e) => set({ server: e.target.value })} placeholder="nas.local" className={inputClass} />
           </Field>
-          <Field label="Freigabe">
-            <input value={form.share} onChange={(e) => set({ share: e.target.value })} placeholder="video" className={inputClass} />
+          <Field label="Freigabe" hint="Nur der Name der Freigabe, z. B. „Public“. Ordner kommen in die Felder darunter.">
+            <input value={form.share} onChange={(e) => set({ share: e.target.value })} placeholder="Public" className={inputClass} />
           </Field>
-          <Field label="Ordner in der Freigabe (optional)">
+          <Field label="Ordner für Laufvideos" hint="Pfad ab der Freigabe, z. B. „Videos/Laufen“ (/ oder \ geht beides). Leer = ganze Freigabe.">
             <input value={form.folder} onChange={(e) => set({ folder: e.target.value })} placeholder="Laufen" className={inputClass} />
+          </Field>
+          <Field label="Ordner für Ruder-Videos" hint="Pfad ab derselben Freigabe, z. B. „Videos/Rudern“.">
+            <input value={form.folder_row} onChange={(e) => set({ folder_row: e.target.value })} placeholder="Rudern" className={inputClass} />
           </Field>
           <Field label="Port">
             <input
@@ -401,7 +411,7 @@ function VideoSourceSettings() {
           >
             {busy === 'test' && <Loader2 className="h-4 w-4 animate-spin" />} Verbindung testen
           </button>
-          {message && <span className={clsx('text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
+          {message && <span className={clsx('whitespace-pre-line text-sm', message.ok ? 'text-good' : 'text-bad')}>{message.text}</span>}
         </div>
       </Card>
     </section>

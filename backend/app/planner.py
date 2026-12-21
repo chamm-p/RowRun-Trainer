@@ -12,6 +12,13 @@ wachsen die langen Läufe bis auf etwa drei Viertel der Wettkampfzeit (höchsten
 Abnehmen: keine langen Läufe, keine harten Intervalle. Alle Einheiten im ruhigen Pulsbereich
 (höchstens ca. 70 % der Herzfrequenzreserve), dafür regelmäßig und mit Steigung statt Tempo.
 
+Kombi und Tages-Mix haben geräteneutrale Ziele: Ausdauer, Kraft & Ausdauer (Kraftintervalle: Rudern mit
+niedriger Schlagzahl, Laufen bergauf) oder Abnehmen. Wettkampfziele gibt es nur mit einem Gerät.
+
+Sanfter Einstieg (``goal["ramp"]``): Ist ein Gerät noch ungewohnt (Level < 3 oder ohne Test), bekommt es
+erst ca. 25 % der Zeit, dann 35 %, 45 % und ab Woche 7 die Hälfte. Beim Laufen zuerst Traben und Gehen im
+Wechsel. Harte Abschnitte auf diesem Gerät gibt es erst nach dem Einstieg.
+
 Steigerung: +6 % Umfang pro Woche (höchstens +45 %), jede 4. Woche Entlastung (−20 %),
 die letzte Woche vor dem Ziel wird leichter, die letzte Einheit ist der Zieltest.
 
@@ -41,12 +48,14 @@ TITLES = {
     "calm": "Ruhige Ausdauer",
     "calm_long": "Längere ruhige Einheit",
     "incline": "Steigungslauf",
+    "power": "Kraftintervalle",
+    "walkrun": "Traben und Gehen",
 }
 TITLES_ROW = {"incline": "Schlagzahl-Wechsel"}
 KIND_LABEL = {"pm5": "Rudern", "myrun": "Laufen"}
 INTENSITY_TAG = {
     "easy": "locker", "long": "mittel", "interval": "hart", "hill": "hart", "tempo": "hart", "goal": "hart",
-    "calm": "locker", "calm_long": "locker", "incline": "locker",
+    "calm": "locker", "calm_long": "locker", "incline": "locker", "power": "hart", "walkrun": "locker",
 }
 WEEK_LAYOUT = {
     2: ["interval", "long"],
@@ -58,6 +67,14 @@ WEIGHT_LOSS_LAYOUT = {
     3: ["calm", "incline", "calm_long"],
     4: ["calm", "incline", "calm", "calm_long"],
 }
+STRENGTH_LAYOUT = {
+    2: ["power", "long"],
+    3: ["easy", "power", "long"],
+    4: ["power", "easy", "power", "long"],
+}
+NEUTRAL_GOALS = ("endurance", "strength", "weight_loss")  # Ziele für Pläne mit beiden Geräten
+RAMP_SHARE = (0.25, 0.25, 0.35, 0.35, 0.45, 0.45)  # Anteil des ungewohnten Geräts je Woche, danach die Hälfte
+RAMP_LEVEL = 3.0  # darunter gilt ein Gerät als ungewohnt
 WEIGHT_LOSS_HRR = 0.70  # Puls-Obergrenze für Abnehm-Pläne (Anteil der Herzfrequenzreserve)
 RACE_MIN_M = 5000  # ab dieser Laufstrecke gibt es Tempoläufe im Wechsel mit Intervallen
 
@@ -93,6 +110,10 @@ def fmt_speed(v: float) -> str:
 
 def is_weight_loss(goal: dict | None) -> bool:
     return bool(goal) and goal.get("type") == "weight_loss"
+
+
+def plan_kinds(plan_type: str) -> list[str]:
+    return {"row": ["pm5"], "run": ["myrun"]}.get(plan_type, ["pm5", "myrun"])
 
 
 def is_run_race(goal: dict | None) -> bool:
@@ -169,7 +190,32 @@ def build_part(
     if category == "hill" and kind == "pm5":
         category = "interval"  # Hügel gibt es nur auf dem Laufband
 
-    if category == "interval":
+    if category == "walkrun":
+        # Laufeinstieg: ``reps`` 1 = 1 min traben / 2 min gehen, 2 = 2 min traben / 1 min gehen
+        jog, walk = (1, 2) if reps == 1 else (2, 1)
+        rounds = max(3, round((minutes - 4) / 3))
+        trot = _step(kind, "Traben", jog, cap, "easy", intensity)
+        trot["speed_kmh"] = round(clamp(trot["speed_kmh"], 6.0, 9.0), 1)
+        go = {"speed_kmh": 5.0, "incline_pct": 1.0}
+        steps = [{"label": "Gehen", "duration_s": 120, **go}]
+        for i in range(rounds):
+            steps.append({**trot, "label": f"Traben {i + 1}/{rounds}"})
+            if i < rounds - 1:
+                steps.append({"label": "Gehen", "duration_s": walk * 60, **go})
+        steps.append({"label": "Gehen", "duration_s": 120, **go})
+        subtitle = f"{rounds} × {jog} min traben bei {fmt_speed(trot['speed_kmh'])} km/h, dazwischen {walk} min gehen"
+    elif category == "power" and kind == "pm5":
+        work = 2 if lvl < 4 else 3
+        steps = [_step(kind, warm, 6, cap, "warmup", intensity)]
+        for i in range(reps):
+            s = _step(kind, f"Kraft {i + 1}/{reps}", work, cap, "tempo", intensity)
+            s["spm"] = 18  # wenig Schläge, dafür kräftig
+            steps.append(s)
+            if i < reps - 1:
+                steps.append(_step(kind, f"Locker {i + 1}/{reps - 1}", 2, cap, "recovery", intensity))
+        steps.append(_step(kind, cool, 4, cap, "recovery", intensity))
+        subtitle = f"{reps} × {work} min kräftig ziehen: {_describe(kind, steps, 1)}"
+    elif category == "interval":
         work = 2 if lvl < 4 else 3 if lvl < 7 else 4
         rest = work if lvl < 4 else max(1, work // 2 + 1)
         steps = [_step(kind, warm, 6, cap, "warmup", intensity)]
@@ -179,7 +225,7 @@ def build_part(
                 steps.append(_step(kind, f"Pause {i + 1}/{reps - 1}", rest, cap, "recovery", intensity))
         steps.append(_step(kind, cool, 4, cap, "recovery", intensity))
         subtitle = f"{reps} × {work} min hart: {_describe(kind, steps, 1)}"
-    elif category == "hill":
+    elif category in ("hill", "power"):
         work = 2 if lvl < 5 else 3
         grade = 4.0 if lvl < 4 else 5.0 if lvl < 7 else 6.0
         steps = [_step(kind, warm, 6, cap, "warmup", intensity)]
@@ -265,14 +311,118 @@ def build_part(
     return part
 
 
+# ───────────────────────────── Kraft und Dehnen ─────────────────────────────
+# Optionale Blöcke nach der Einheit (``goal["extras"]``): erst Kraft, dann Dehnen.
+# Kraft kommt nach dem Gerät, nicht davor: Mit müden Beinen aufs Laufband ist riskant,
+# und nach der Einheit sind die Muskeln warm. Die Übungen stehen in frontend/src/data/exercises.ts.
+
+STRENGTH_SETS = (
+    (("squat", "reps"), ("pushup", "reps"), ("plank", "hold"), ("glute_bridge", "reps")),
+    (("lunge", "reps"), ("crunch", "reps"), ("plank", "hold"), ("glute_bridge", "reps")),
+)
+STRETCHES = {
+    "myrun": ("calf_stretch", "hamstring_stretch", "hip_flexor_stretch"),
+    "pm5": ("hamstring_stretch", "hip_flexor_stretch", "childs_pose"),
+}
+STRETCH_SIDES = {"calf_stretch", "hamstring_stretch", "hip_flexor_stretch"}
+BASE_REPS = {"squat": 10, "pushup": 6, "glute_bridge": 12, "lunge": 8, "crunch": 12}
+HARD = ("interval", "power", "hill", "tempo", "goal")
+
+
+def strength_block(lvl: float, week: int, variant: int) -> dict:
+    """Kraftblock: 2–3 Runden, Wiederholungen wachsen alle zwei Wochen, Plank-Zeit mit."""
+    rounds = 2 if lvl < 5 else 3
+    grow = min(6, (week - week // 4) // 2)
+    items = []
+    for ex, mode in STRENGTH_SETS[variant % 2]:
+        if mode == "hold":
+            items.append({"id": ex, "hold_s": int(clamp(20 + 2 * lvl + 5 * grow, 20, 60))})
+        else:
+            reps = BASE_REPS[ex] + round(lvl / 2) + 2 * grow
+            items.append({"id": ex, "reps": int(min(reps, 25)), **({"sides": True} if ex == "lunge" else {})})
+    work = sum(it.get("hold_s", 0) or it.get("reps", 0) * 3 * (2 if it.get("sides") else 1) for it in items)
+    minutes = round(rounds * (work + 20 * len(items)) / 60)
+    return {"rounds": rounds, "rest_s": 20, "items": items, "minutes": minutes}
+
+
+def stretch_block(kinds: list[str]) -> dict:
+    ids: list[str] = []
+    for kind in kinds:
+        for ex in STRETCHES[kind]:
+            if ex not in ids:
+                ids.append(ex)
+    items = [{"id": ex, "hold_s": 30, **({"sides": True} if ex in STRETCH_SIDES else {})} for ex in ids[:4]]
+    minutes = round(sum(it["hold_s"] * (2 if it.get("sides") else 1) + 10 for it in items) / 60)
+    return {"items": items, "minutes": minutes}
+
+
+def add_extras(goal: dict, sessions: list[dict], caps: dict[str, float]) -> None:
+    """Hängt Kraft- und Dehnblöcke an den letzten Teil der Einheiten (``part["after"]``)."""
+    extras = goal.get("extras") or {}
+    if not (extras.get("strength") or extras.get("stretch")):
+        return
+    kinds_all = sorted({p["kind"] for s in sessions for p in s["parts"]})
+    lvl = statistics.mean(fitness.level(k, caps[k]) or 3 for k in kinds_all) if kinds_all else 3
+    per_week = {}
+    for s in sessions:
+        per_week.setdefault(s["week"], []).append(s)
+    for week, items in per_week.items():
+        # Kraft: 2× pro Woche (bei „Kraft & Ausdauer“ jede ruhige Einheit), nicht nach harten Einheiten
+        calm = [s for s in items if s["category"] not in HARD] or items[-1:]
+        n = len(calm) if goal.get("type") == "strength" else min(2, len(calm))
+        strong = calm[:n] if n >= len(calm) else [calm[0], calm[-1]][:n]
+        for i, s in enumerate(items):
+            after = {}
+            if extras.get("strength") and s in strong:
+                after["strength"] = strength_block(lvl, week, week * 3 + i)
+            if extras.get("stretch"):
+                after["stretch"] = stretch_block([p["kind"] for p in s["parts"]])
+            if after:
+                s["parts"][-1]["after"] = after
+
+
 # ───────────────────────────── Plan erzeugen ─────────────────────────────
 
 
-def _caps(profile) -> dict[str, float]:
-    return {
-        "pm5": profile.capacity_row or fitness.capacity_for_level("pm5", 3),
-        "myrun": profile.capacity_run or fitness.capacity_for_level("myrun", 3),
-    }
+def caps_with_estimate(profile) -> tuple[dict[str, float], set[str]]:
+    """Kapazität je Gerät. Fehlt ein Test, vorsichtig schätzen: ein Level unter dem anderen Gerät.
+
+    Gibt (Kapazitäten, geschätzte Geräte) zurück; ganz ohne Test gilt Level 3.
+    """
+    caps = {"pm5": profile.capacity_row, "myrun": profile.capacity_run}
+    missing = {k for k, v in caps.items() if not v}
+    for kind in missing:
+        other = "myrun" if kind == "pm5" else "pm5"
+        lvl = max(1.0, fitness.level(other, caps[other]) - 1) if other not in missing else 3.0
+        caps[kind] = fitness.capacity_for_level(kind, lvl)
+    return caps, missing
+
+
+def starting_ramp(plan_type: str, profile) -> dict | None:
+    """Braucht ein Gerät einen sanften Einstieg? Laufen geht vor, weil es Sehnen und Gelenke stärker belastet."""
+    if len(plan_kinds(plan_type)) < 2:
+        return None
+    caps, estimated = caps_with_estimate(profile)
+    for kind in ("myrun", "pm5"):
+        if kind in estimated or fitness.level(kind, caps[kind]) < RAMP_LEVEL:
+            return {"kind": kind, "estimated": kind in estimated}
+    return None
+
+
+def ramp_share(goal: dict, week: int) -> float | None:
+    """Zeitanteil des ungewohnten Geräts in dieser Woche; None = kein Einstieg (mehr)."""
+    return RAMP_SHARE[week] if goal.get("ramp") and week < len(RAMP_SHARE) else None
+
+
+def _ramp_kinds(plan_type: str, layout: list[str], weak: str, share: float) -> list[list[str]]:
+    """Geräte je Einheit während des Einstiegs: das gewohnte zuerst, das ungewohnte nie für harte Einheiten."""
+    strong = "pm5" if weak == "myrun" else "myrun"
+    if plan_type == "combo":
+        return [[strong, weak] for _ in layout]
+    n = max(1, round(share * len(layout)))
+    order = sorted(range(len(layout)), key=lambda i: ({"easy": 0, "calm": 0, "incline": 1}.get(layout[i], 2), i))
+    soft = [i for i in order if layout[i] not in ("interval", "power")][:n]
+    return [[weak] if i in soft else [strong] for i in range(len(layout))]
 
 
 def _progression(week: int, n_weeks: int) -> tuple[float, bool]:
@@ -329,8 +479,10 @@ def generate(plan, profile, from_week: int = 0) -> list[dict]:
     n_weeks = plan_weeks(plan.start_date, plan.target_date)
     goal = plan.goal or {}
     weight_loss = is_weight_loss(goal)
-    layout = (WEIGHT_LOSS_LAYOUT if weight_loss else WEEK_LAYOUT)[plan.days_per_week]
-    caps = _caps(profile)
+    neutral = goal.get("type") in ("endurance", "strength")
+    layouts = WEIGHT_LOSS_LAYOUT if weight_loss else STRENGTH_LAYOUT if goal.get("type") == "strength" else WEEK_LAYOUT
+    layout = layouts[plan.days_per_week]
+    caps, _ = caps_with_estimate(profile)
     goal_kind = goal.get("kind")
     resting, max_hr = hr_params(profile)
     hr_max = fitness.hr_ceiling(resting, max_hr, WEIGHT_LOSS_HRR) if weight_loss else None
@@ -339,9 +491,14 @@ def generate(plan, profile, from_week: int = 0) -> list[dict]:
 
     for week in range(from_week, n_weeks):
         factor, deload = _progression(week, n_weeks)
-        if weight_loss and week == n_weeks - 1:
-            factor /= 0.85  # beim Abnehmen kein Wettkampf, also keine Entlastung vor dem Ende
-        kinds = _kinds_for_week(plan.plan_type, layout, week, goal_kind)
+        if (weight_loss or neutral) and week == n_weeks - 1:
+            factor /= 0.85  # kein Wettkampf, also keine Entlastung vor dem Ende
+        weak_share = ramp_share(goal, week)
+        weak = goal["ramp"]["kind"] if weak_share else None
+        if weak:
+            kinds = _ramp_kinds(plan.plan_type, layout, weak, weak_share)
+        else:
+            kinds = _kinds_for_week(plan.plan_type, layout, week, goal_kind)
         last_week = week == n_weeks - 1
         for order, category in enumerate(layout):
             cat = category
@@ -351,8 +508,10 @@ def generate(plan, profile, from_week: int = 0) -> list[dict]:
             session_kinds = kinds[order]
             if cat == "goal" and goal_kind in ("pm5", "myrun"):
                 session_kinds = [goal_kind]
-            share = 1.0 / len(session_kinds)
             for idx, kind in enumerate(session_kinds):
+                share = 1.0 / len(session_kinds)
+                if weak and len(session_kinds) > 1:
+                    share = weak_share if kind == weak else 1 - weak_share
                 cap, lvl = caps[kind], fitness.level(kind, caps[kind]) or 3
                 c = cat
                 if c == "interval" and kind == "myrun":
@@ -388,10 +547,16 @@ def generate(plan, profile, from_week: int = 0) -> list[dict]:
                     minutes = calm_long_min * (share if len(session_kinds) > 1 else 1)
                 else:
                     minutes = (easy_min if c == "easy" else long_min) * (share if len(session_kinds) > 1 else 1)
-                if len(session_kinds) > 1 and cat == "interval" and idx == 1:
+                if len(session_kinds) > 1 and cat in ("interval", "power") and idx == 1:
                     c, minutes = "easy", max(10, easy_min * 0.5)  # Kombi: Intervalle auf Gerät 1, ruhig auf Gerät 2
-                if len(session_kinds) > 1 and cat == "interval" and idx == 0:
+                if len(session_kinds) > 1 and cat in ("interval", "power") and idx == 0:
                     reps = max(3, reps - 1)
+                if kind == weak:
+                    # Einstieg: ruhig und kurz, beim Laufen in den ersten vier Wochen mit Gehpausen
+                    total = calm_min if weight_loss else easy_min
+                    c, minutes = ("calm" if weight_loss else "easy"), max(10, total * (share if len(session_kinds) > 1 else 0.9))
+                    if kind == "myrun" and week < 4:
+                        c, minutes, reps = "walkrun", max(13, minutes), 1 if week < 2 else 2
                 part = build_part(kind, c, cap, lvl, minutes, plan.intensity, reps, goal, hr_max)
                 if cat == "goal" and goal.get("type") == "duration":
                     part["title"] = f"Zieltest · {KIND_LABEL[kind]}"
@@ -400,13 +565,16 @@ def generate(plan, profile, from_week: int = 0) -> list[dict]:
                 parts.append(part)
 
             session_cat = cat
-            if cat == "interval" and parts[0]["kind"] == "myrun":
+            if weak and session_kinds == [weak]:
+                session_cat = "calm" if weight_loss else "easy"
+            elif cat == "interval" and parts[0]["kind"] == "myrun":
                 session_cat = _hard_session(goal, week)
             if len(parts) > 1:
                 title = f"{TITLES[session_cat]} · {' + '.join(KIND_LABEL[p['kind']] for p in parts)}"
             else:
                 title = parts[0]["title"]
             out.append({"week": week, "order": order, "category": session_cat, "title": title, "parts": parts})
+    add_extras(goal, out, caps)
     return out
 
 
@@ -454,7 +622,7 @@ def estimate_capacity(kind: str, sessions: list, resting: int, max_hr: int) -> f
     """Kapazität aus ruhigen Einheiten (≥ 10 min, mit Puls) – Intervalle verfälschen das Bild."""
     values = []
     for s in sessions:
-        if s.kind != kind or not s.avg_hr or s.duration_s < 600 or s.category in ("interval", "goal", "hill", "tempo", "incline"):
+        if s.kind != kind or not s.avg_hr or s.duration_s < 600 or s.category in ("interval", "goal", "hill", "tempo", "incline", "power"):
             continue
         work = s.avg_watts if kind == "pm5" else fitness.flat_speed(s.avg_speed_kmh or 0, s.avg_incline_pct)
         if not work:
@@ -511,9 +679,16 @@ def evaluate_week(plan, profile, week: int, week_plan_sessions: list, week_sessi
                 if plan.intensity != old:
                     notes.append(f"Woche {week + 1}: Puls deutlich unter der Grenze – Tempo 2 % erhöht.")
 
+    guessed, _ = caps_with_estimate(profile)
     for kind, attr in (("pm5", "capacity_row"), ("myrun", "capacity_run")):
         old = getattr(profile, attr)
         est = estimate_capacity(kind, week_sessions, resting, max_hr)
+        if not old and est and kind in plan_kinds(plan.plan_type):
+            # Noch kein Test: die Schätzung durch das ersetzen, was die ruhigen Einheiten zeigen
+            new = round(clamp(est, guessed[kind] * 0.8, guessed[kind] * 1.25), 2)
+            setattr(profile, attr, new)
+            notes.append(f"Fitness {KIND_LABEL[kind]} aus deinen Einheiten bestimmt: Level {str(fitness.level(kind, new)).replace('.', ',')}.")
+            continue
         if not old or not est:
             continue
         new = round(old + 0.5 * (clamp(est, old * 0.95, old * 1.05) - old), 2)

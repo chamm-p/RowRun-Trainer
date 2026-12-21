@@ -9,6 +9,7 @@ import {
   plannedDistanceAdj,
   raceByDistance,
   scaleStep,
+  rampedSpeed,
   stepAt,
   workoutDuration,
   type Adjust,
@@ -191,7 +192,9 @@ export function controlFor(w: Workout, canControl: boolean): ControlMode {
 
 /** Vorgabe des Plans zur Zeit t (mit Stufe), auf die Grenzen des Laufbands begrenzt. */
 export function planTarget(w: Workout, t: number, adj: Adjust[], realT = t): BeltTarget {
-  const s = scaleStep('myrun', stepAt(w, Math.min(t, workoutDuration(w) - 0.1)).step, pctAt(adj, realT))
+  const pos = stepAt(w, Math.min(t, workoutDuration(w) - 0.1))
+  const step = { ...pos.step, speed_kmh: rampedSpeed(pos.step, pos.elapsed) }
+  const s = scaleStep('myrun', step, pctAt(adj, realT))
   return clampTarget({ speed: s.speed_kmh ?? 8, incline: s.incline_pct ?? 0 }, maxSpeed())
 }
 
@@ -205,6 +208,14 @@ function autoControl(
   quiet: boolean,
   send: (cmd: TreadmillCommand) => void,
 ): Control {
+  // Anstieg im Warm-up: kleine Schritte sofort übernehmen, ohne Ankündigung
+  const now = stepAt(w, planTime(w, t, cooldownAt))
+  if (now.step.ramp_s && now.elapsed < now.step.ramp_s + 1) {
+    const target = planTarget(w, planTime(w, t, cooldownAt), adj, t)
+    if (sameTarget(target, c.target) && !c.pending) return c
+    send({ type: 'set', ...target })
+    return { ...c, target, pending: null }
+  }
   // Blick 3 s voraus: So greift die Änderung genau zum Abschnittswechsel.
   const want = planTarget(w, planTime(w, t + ANNOUNCE_S, cooldownAt), adj, t)
   if (c.pending && t >= c.pending.at) {
@@ -596,7 +607,7 @@ export const useLive = create<LiveStore>((set, get) => {
 
 // ───────────── Start, Pause und Ende am Laufband selbst ─────────────
 // Die Bridge meldet, ob das Band läuft (belt_state). Läuft eine Einheit mit echtem Laufband:
-//   Pause am Gerät → Einheit pausieren, Stopp am Gerät (zurück auf Grün) → Einheit beenden,
+//   Pause oder Stopp am Gerät (zurück auf Grün) → Einheit pausieren, beendet wird nur in der App,
 //   Start am Gerät während der Pause → fortsetzen. Den Start aus dem Stand übernimmt PreStart.
 // Eigene Stopps der App (Pause, Ende) ändern die Phase vorher und lösen hier nichts aus.
 
@@ -609,18 +620,17 @@ useDevices.subscribe((s) => {
   if (sources.myrun !== 'bridge') return
   const live = useLive.getState()
   const dev = live.devices.myrun
-  if (dev.phase === 'running' && prev === 'running') {
-    if (state === 'idle') live.stop('myrun')
-    else if (state === 'paused') {
-      live.pause('myrun')
-      const c = useLive.getState().devices.myrun.control
-      useLive.setState((st) => ({
-        devices: {
-          ...st.devices,
-          myrun: { ...st.devices.myrun, control: { ...c, error: 'Am Laufband pausiert – Start am Laufband oder „Fortsetzen“ tippen' } },
-        },
-      }))
-    }
+  if (dev.phase === 'running' && prev === 'running' && (state === 'idle' || state === 'paused')) {
+    // Stopp oder Pause am Gerät: Einheit nur pausieren. Beendet wird sie bewusst in der App.
+    live.pause('myrun')
+    const c = useLive.getState().devices.myrun.control
+    const text =
+      state === 'idle'
+        ? 'Am Laufband gestoppt – Start am Laufband oder „Fortsetzen“ läuft weiter, „Beenden“ schließt ab'
+        : 'Am Laufband pausiert – Start am Laufband oder „Fortsetzen“ tippen'
+    useLive.setState((st) => ({
+      devices: { ...st.devices, myrun: { ...st.devices.myrun, control: { ...c, error: text } } },
+    }))
   } else if (dev.phase === 'paused' && state === 'running') {
     live.resume('myrun')
   }

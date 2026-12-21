@@ -42,6 +42,8 @@ def hr_params(p: Profile) -> tuple[int, int]:
 
 def profile_out(p: Profile) -> dict:
     resting, max_hr = hr_params(p)
+    caps, missing = planner.caps_with_estimate(p)
+    guess = {k: caps[k] if len(missing) == 1 and k in missing else None for k in caps}  # nur mit einem Test als Grundlage
     return {
         "birth_year": p.birth_year,
         "resting_hr": p.resting_hr,
@@ -57,6 +59,11 @@ def profile_out(p: Profile) -> dict:
         "capacity_run": p.capacity_run,
         "level_row": fitness.level("pm5", p.capacity_row),
         "level_run": fitness.level("myrun", p.capacity_run),
+        # Ohne Test aus dem anderen Gerät geschätzt, sonst null
+        "estimated_row": guess["pm5"],
+        "estimated_run": guess["myrun"],
+        "estimated_level_row": fitness.level("pm5", guess["pm5"]),
+        "estimated_level_run": fitness.level("myrun", guess["myrun"]),
     }
 
 
@@ -169,6 +176,46 @@ async def get_session(session_id: uuid.UUID, user: User = Depends(current_user),
     return session_out(s, with_series=True)
 
 
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: uuid.UUID, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    """Einheit löschen (z. B. Fehlstart). Plan und Fitnesslevel werden so gestellt, als hätte es sie nie gegeben."""
+    s = await db.get(TrainingSession, session_id)
+    if not s or s.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Einheit nicht gefunden")
+    profile = await get_profile(db, user)
+    plan = await active_plan(db, user)
+    notes: list[str] = []
+
+    if s.plan_session_id:
+        ps = await db.get(PlanSession, s.plan_session_id)
+        if ps and ps.parts_done > (s.part or 0):
+            ps.parts_done = s.part or 0
+            ps.completed_at = None
+            owner = await db.get(Plan, ps.plan_id)
+            # Schon ausgewertete Wochen bleiben ausgewertet: dort gilt die Einheit dann als ausgelassen
+            ps.status = "skipped" if owner and ps.week < owner.evaluated_weeks else "planned"
+            notes.append("Die Einheit ist im Plan wieder offen." if ps.status == "planned" else "Die Einheit gilt im Plan als ausgelassen.")
+
+    if s.is_assessment:
+        await db.execute(delete(Assessment).where(Assessment.session_id == s.id))
+        attr = "capacity_row" if s.kind == "pm5" else "capacity_run"
+        previous = await db.scalar(
+            select(Assessment).where(Assessment.user_id == user.id, Assessment.kind == s.kind, Assessment.session_id != s.id)
+            .order_by(Assessment.created_at.desc()).limit(1)
+        )
+        setattr(profile, attr, previous.capacity if previous else None)
+        name = planner.KIND_LABEL[s.kind]
+        notes.append(f"Fitness {name} wieder auf dem vorherigen Test." if previous else f"Für {name} gibt es jetzt keinen Test mehr.")
+        if plan:
+            planner.log_entry(plan, f"Test {name} gelöscht.", "test")
+
+    await db.delete(s)
+    await db.flush()
+    if plan and notes:
+        await regenerate(db, plan, profile, planner.current_week(plan.start_date))
+    return {"ok": True, "notes": notes}
+
+
 @router.get("/fitness-score")
 async def fitness_score(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     profile = await get_profile(db, user)
@@ -251,6 +298,11 @@ async def _store_assessment(db: AsyncSession, user: User, profile: Profile, sess
     )
     plan = await active_plan(db, user)
     if plan:
+        ramp = (plan.goal or {}).get("ramp")
+        if ramp and ramp["kind"] == req.kind and ramp["estimated"] and lvl >= planner.RAMP_LEVEL:
+            # Der Einstieg galt nur, weil der Test fehlte
+            plan.goal = {k: v for k, v in plan.goal.items() if k != "ramp"}
+            planner.log_entry(plan, f"{planner.KIND_LABEL[req.kind]} ist fit genug – der sanfte Einstieg entfällt.", "test")
         planner.log_entry(plan, f"Neuer Test {planner.KIND_LABEL[req.kind]}: Level {str(lvl).replace('.', ',')}.", "test")
         await regenerate(db, plan, profile, planner.current_week(plan.start_date))
     return {
@@ -304,8 +356,8 @@ async def list_assessments(user: User = Depends(current_user), db: AsyncSession 
 
 
 class GoalIn(BaseModel):
-    type: Literal["distance_time", "duration", "level", "weight_loss"]
-    kind: Kind
+    type: Literal["distance_time", "duration", "level", "weight_loss", "endurance", "strength"]
+    kind: Kind | None = None  # fehlt bei Plänen mit beiden Geräten
     distance_m: int | None = Field(default=None, ge=100, le=100_000)
     time_s: int | None = Field(default=None, ge=60, le=8 * 3600)
     minutes: int | None = Field(default=None, ge=10, le=240)
@@ -328,10 +380,8 @@ class PlanIn(BaseModel):
     goal: GoalIn
     target_date: date
     days_per_week: int = Field(ge=2, le=4)
-
-
-def needed_kinds(plan_type: str) -> list[str]:
-    return {"row": ["pm5"], "run": ["myrun"]}.get(plan_type, ["pm5", "myrun"])
+    strength: bool = False  # Kraftblock nach der Einheit
+    stretch: bool = False  # Dehnen am Ende
 
 
 @router.post("/plans")
@@ -342,25 +392,43 @@ async def create_plan(req: PlanIn, user: User = Depends(current_user), db: Async
         raise HTTPException(status_code=422, detail="Das Zieldatum sollte mindestens zwei Wochen entfernt sein.")
     if req.target_date > start + timedelta(days=366):
         raise HTTPException(status_code=422, detail="Das Zieldatum darf höchstens ein Jahr entfernt sein.")
-    if req.goal.kind not in needed_kinds(req.plan_type):
+    kinds = planner.plan_kinds(req.plan_type)
+    if len(kinds) > 1:
+        if req.goal.type not in planner.NEUTRAL_GOALS:
+            raise HTTPException(
+                status_code=422,
+                detail="Mit beiden Geräten gibt es Ausdauer, Kraft & Ausdauer oder Abnehmen. Für Strecken und Zeiten wähle Rudern oder Laufen.",
+            )
+    elif req.goal.kind != kinds[0] or req.goal.type in ("endurance", "strength"):
         raise HTTPException(status_code=422, detail="Das Ziel passt nicht zum Planungstyp.")
-    for kind in needed_kinds(req.plan_type):
-        if not (profile.capacity_row if kind == "pm5" else profile.capacity_run):
-            name = "Rudern" if kind == "pm5" else "Laufen"
-            raise HTTPException(status_code=422, detail=f"Bitte zuerst den Einschätzungstest {name} machen.")
+    if not (profile.capacity_row or profile.capacity_run):
+        raise HTTPException(status_code=422, detail="Bitte zuerst einen Einschätzungstest machen, Rudern oder Laufen.")
+    goal = req.goal.model_dump(exclude_none=True)
+    if req.strength or req.stretch:
+        goal["extras"] = {"strength": req.strength, "stretch": req.stretch}
+    if len(kinds) > 1:
+        goal.pop("kind", None)
+        caps, _ = planner.caps_with_estimate(profile)
+        goal["start_levels"] = {k: fitness.level(k, caps[k]) for k in kinds}
+        ramp = planner.starting_ramp(req.plan_type, profile)
+        if ramp:
+            goal["ramp"] = ramp
 
     old = await active_plan(db, user)
     if old:
         old.status = "cancelled"
 
     plan = Plan(
-        user_id=user.id, plan_type=req.plan_type, goal=req.goal.model_dump(exclude_none=True),
+        user_id=user.id, plan_type=req.plan_type, goal=goal,
         start_date=start, target_date=req.target_date, days_per_week=req.days_per_week,
         status="active", intensity=1.0, volume=1.0, evaluated_weeks=0, log=[],
     )
     db.add(plan)
     await db.flush()
     planner.log_entry(plan, "Plan erstellt.", "info")
+    if goal.get("ramp"):
+        weak = goal["ramp"]["kind"]
+        planner.log_entry(plan, f"Sanfter Einstieg: {planner.KIND_LABEL[weak]} beginnt mit einem Viertel der Zeit und wächst bis Woche 7 auf die Hälfte.", "info")
     await regenerate(db, plan, profile, 0)
     return await plan_out(db, plan, profile)
 
@@ -418,7 +486,12 @@ async def sync_plan(db: AsyncSession, plan: Plan, profile: Profile, user: User) 
 def goal_status(plan: Plan, profile: Profile) -> dict:
     goal = plan.goal or {}
     kind = goal.get("kind")
-    cap = profile.capacity_row if kind == "pm5" else profile.capacity_run
+    caps, _ = planner.caps_with_estimate(profile)
+    if goal.get("start_levels"):
+        return {"kind": None, "level": None, "levels": [
+            {"kind": k, "start": v, "now": fitness.level(k, caps[k])} for k, v in goal["start_levels"].items()
+        ]}
+    cap = caps.get(kind)
     out: dict = {"kind": kind, "level": fitness.level(kind, cap) if kind else None}
     if not cap:
         return out

@@ -74,13 +74,16 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   (getestet mit MyRun DCKA, Ablauf nach [myrun_diagnostics](https://github.com/kmoellenhoff/myrun_diagnostics)).
   Start am Laufband (Taste grün → rot) startet die gewählte Einheit in der App ohne Countdown.
   Die MyRun trennt dabei kurz die Bluetooth-Verbindung, die Bridge verbindet sich nach ein paar
-  Sekunden neu. Pause am Gerät pausiert die Einheit, Start am Gerät setzt sie fort, Stopp am Gerät
-  (zurück auf Grün) beendet und speichert sie. Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
+  Sekunden neu. Pause am Gerät pausiert die Einheit, Start am Gerät setzt sie fort, Auch Stopp am
+  Gerät (zurück auf Grün) pausiert nur; beendet und gespeichert wird in der App mit „Beenden“. Kein Tablet mit der Technogym-App gleichzeitig verbinden. Das gemeldete Tempo ist der Sollwert.
   Standby: Solange die Bridge verbunden ist, bleibt die MyRun wach. Nach 60 s Leerlauf
   (kein Lauf, keine Trainingsseite offen) trennt die Bridge deshalb und wartet 3 min, damit das
   Laufband einschlafen kann. Öffnest du ein Lauftraining in der App, verbindet sie sich sofort
   wieder. Einstellbar mit `idle_disconnect_s` in der `config.yaml` (0 = nie trennen).
   Direkter Test ohne App: `tools/zulu_control_test.py` (startet das Band, max. 3 km/h).
+  Hebel am Laufband: Ob die MyRun die Tempo- und Steigungshebel während der App-Steuerung
+  freigibt, ist nicht dokumentiert. Zum Ausprobieren `zulu_control_test.py --seconds 30 --joystick 0`
+  bzw. `--joystick 1`, dabei die Hebel bewegen.
 
 ## Sicherheit der Laufbandsteuerung
 

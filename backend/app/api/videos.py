@@ -1,4 +1,4 @@
-"""Laufvideos von der NAS: Liste, Stream mit Range-Requests, Tempo und Position."""
+"""Trainingsvideos von der NAS: Liste, Stream mit Range-Requests, Tempo und Position."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SPEED = 10.0
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
-MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime"}
+MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm"}
 
 
 class VideoPatch(BaseModel):
@@ -45,11 +45,11 @@ def _rel(video_id: str) -> str:
 async def list_videos(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     cfg = await get_video_source(db)
     if not vs.configured(cfg):
-        return {"configured": False, "videos": [], "error": None, "media_token": None}
+        return {"configured": False, "videos": [], "error": None, "errors": {}, "media_token": None}
     try:
-        files = await vs.list_videos(cfg)
+        files, errors = await vs.list_videos(cfg)
     except vs.VideoSourceError as e:
-        return {"configured": True, "videos": [], "error": str(e), "media_token": None}
+        return {"configured": True, "videos": [], "error": str(e), "errors": {}, "media_token": None}
     paths = [f.rel for f in files]
     metas = {m.path: m for m in await db.scalars(select(VideoMeta).where(VideoMeta.path.in_(paths)))} if paths else {}
     progress = (
@@ -69,14 +69,21 @@ async def list_videos(user: User = Depends(current_user), db: AsyncSession = Dep
             {
                 "id": f.id,
                 "name": f.name,
-                "path": f.rel,
+                "path": f.rel.removeprefix(vs.ROW_PREFIX),
+                "kind": vs.kind_of(cfg, f.rel),
                 "size": f.size,
                 "base_speed_kmh": meta.base_speed_kmh if meta else (vs.speed_from_name(f.rel) or DEFAULT_SPEED),
                 "duration_s": meta.duration_s if meta else None,
                 "position_s": progress[f.rel].position_s if f.rel in progress else 0.0,
             }
         )
-    return {"configured": True, "videos": videos, "error": None, "media_token": create_media_token(str(user.id))}
+    return {
+        "configured": True,
+        "videos": videos,
+        "error": None,
+        "errors": errors,
+        "media_token": create_media_token(str(user.id)),
+    }
 
 
 @router.patch("/{video_id}")

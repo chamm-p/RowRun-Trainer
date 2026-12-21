@@ -1,4 +1,4 @@
-"""Laufvideos von einer NAS-Freigabe (SMB). Der Admin trägt die Freigabe in der Web-App ein.
+"""Lauf- und Ruder-Videos von einer NAS-Freigabe (SMB). Der Admin trägt die Freigabe in der Web-App ein.
 
 Alle SMB-Zugriffe sind blockierend (smbprotocol) und laufen deshalb in einem eigenen
 Thread-Pool. Pfade, die an das Frontend gehen, sind relativ zum Video-Ordner und als
@@ -21,14 +21,17 @@ from smbprotocol.exceptions import SMBException
 
 logger = logging.getLogger(__name__)
 
-EXTENSIONS = (".mp4", ".m4v", ".mov")
+EXTENSIONS = (".mp4", ".m4v", ".mov", ".webm")
 MAX_DEPTH = 2  # Unterordner bis zu zwei Ebenen tief
 CHUNK = 512 * 1024
+# Kennzeichnet Pfade aus dem Ruder-Ordner. „:“ kommt in SMB-Dateinamen nicht vor, also eindeutig.
+ROW_PREFIX = "row:/"
 
 DEFAULT_SOURCE: dict[str, Any] = {
     "server": "",  # Hostname oder IP der NAS
     "share": "",  # Name der Freigabe
-    "folder": "",  # Unterordner in der Freigabe, z. B. Videos/Laufen
+    "folder": "",  # Laufvideos: Unterordner in der Freigabe, z. B. Videos/Laufen
+    "folder_row": "",  # Ruder-Videos: Unterordner in der Freigabe, z. B. Videos/Rudern
     "username": "",
     "password": "",  # wird nie an das Frontend zurückgegeben
     "port": 445,
@@ -94,7 +97,10 @@ def speed_from_name(rel: str) -> float | None:
 
 
 def _unc(cfg: dict[str, Any], rel: str = "") -> str:
-    parts = [cfg["server"], cfg["share"], *[p for p in str(cfg.get("folder") or "").replace("\\", "/").split("/") if p]]
+    key = "folder"
+    if rel.startswith(ROW_PREFIX):
+        key, rel = "folder_row", rel[len(ROW_PREFIX):]
+    parts = [cfg["server"], cfg["share"], *[p for p in _folder(cfg, key).split("/") if p]]
     if rel:
         parts += rel.split("/")
     return "\\\\" + "\\".join(parts)
@@ -140,29 +146,63 @@ def _wrap(e: Exception) -> VideoSourceError:
     return VideoSourceError(f"Fehler beim Zugriff auf die NAS: {msg or type(e).__name__}")
 
 
-def _list_sync(cfg: dict[str, Any]) -> list[VideoFile]:
-    _session(cfg)
+def _folder(cfg: dict[str, Any], key: str) -> str:
+    return "/".join(p for p in str(cfg.get(key) or "").replace("\\", "/").split("/") if p)
+
+
+def kind_of(cfg: dict[str, Any], rel: str) -> str:
+    """pm5 oder myrun. Ohne eigenen Ruder-Ordner entscheidet der Name (Ordner oder Datei mit „Rudern“/„Row“)."""
+    if rel.startswith(ROW_PREFIX):
+        return "pm5"
+    if _folder(cfg, "folder_row"):
+        return "myrun"
+    return "pm5" if re.search(r"rud|row", rel, re.IGNORECASE) else "myrun"
+
+
+def _walk(cfg: dict[str, Any], prefix: str, skip: str | None) -> list[VideoFile]:
+    """Alle Videos eines Ordners. ``skip``: Ordner (ab der Freigabe), der zum anderen Gerät gehört."""
+    root = _folder(cfg, "folder_row" if prefix else "folder")
     found: list[VideoFile] = []
 
-    def walk(rel_dir: str, depth: int) -> None:
-        for entry in smbclient.scandir(_unc(cfg, rel_dir)):
+    def walk(sub: str, depth: int) -> None:
+        for entry in smbclient.scandir(_unc(cfg, prefix + sub)):
             if entry.name.startswith((".", "@", "#")):  # versteckte und NAS-interne Ordner (@eaDir)
                 continue
-            rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            rel = f"{sub}/{entry.name}" if sub else entry.name
             if entry.is_dir():
-                if depth < MAX_DEPTH:
+                full = f"{root}/{rel}" if root else rel
+                if depth < MAX_DEPTH and (skip is None or full.lower() != skip.lower()):
                     walk(rel, depth + 1)
             elif entry.name.lower().endswith(EXTENSIONS):
-                found.append(VideoFile(rel=rel, size=entry.stat().st_size))
+                found.append(VideoFile(rel=prefix + rel, size=entry.stat().st_size))
 
     walk("", 0)
     found.sort(key=lambda f: f.rel.lower())
     return found
 
 
-async def list_videos(cfg: dict[str, Any]) -> list[VideoFile]:
+def _list_sync(cfg: dict[str, Any]) -> tuple[list[VideoFile], dict[str, str]]:
+    _session(cfg)
+    run, row = _folder(cfg, "folder"), _folder(cfg, "folder_row")
+    files: list[VideoFile] = []
+    errors: dict[str, str] = {}
+    # Ein falscher Ordner soll die Videos des anderen Geräts nicht mitreißen.
+    folders = [("myrun", "", row or None)] + ([("pm5", ROW_PREFIX, run or None)] if row else [])
+    for kind, prefix, skip in folders:
+        try:
+            files += _walk(cfg, prefix, skip)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Videoliste (%s) fehlgeschlagen: %s", kind, e)
+            errors[kind] = str(_wrap(e))
+    if not row and errors:
+        errors["pm5"] = errors["myrun"]  # ein gemeinsamer Ordner
+    return files, errors
+
+
+async def list_videos(cfg: dict[str, Any]) -> tuple[list[VideoFile], dict[str, str]]:
+    """Videos und je Gerät ein Fehler, falls dessen Ordner nicht lesbar ist."""
     if not configured(cfg):
-        return []
+        return [], {}
     try:
         return await asyncio.get_running_loop().run_in_executor(_pool, _list_sync, cfg)
     except VideoSourceError:
@@ -170,6 +210,34 @@ async def list_videos(cfg: dict[str, Any]) -> list[VideoFile]:
     except Exception as e:  # noqa: BLE001 – SMB-/Netzwerkfehler verständlich melden
         logger.warning("Videoliste von der NAS fehlgeschlagen: %s", e)
         raise _wrap(e) from e
+
+
+def _explain_sync(cfg: dict[str, Any], key: str) -> str | None:
+    """Welcher Teil des Ordnerpfads fehlt, und welche Ordner gibt es dort? None = Pfad ist da."""
+    _session(cfg)
+    base = f"\\\\{cfg['server']}\\{cfg['share']}"
+    where = cfg["share"]
+    for part in [p for p in _folder(cfg, key).split("/") if p]:
+        names = sorted(
+            (e.name for e in smbclient.scandir(base) if e.is_dir() and not e.name.startswith((".", "@", "#"))),
+            key=str.lower,
+        )
+        if part.lower() not in (n.lower() for n in names):
+            there = ", ".join(f"„{n}“" for n in names[:15]) + (" …" if len(names) > 15 else "")
+            return f"In „{where}“ gibt es keinen Ordner „{part}“. Vorhanden: {there or 'keine Ordner'}."
+        base += f"\\{part}"
+        where += f"/{part}"
+    return None
+
+
+async def explain(cfg: dict[str, Any], kind: str) -> str | None:
+    """Genauere Meldung für den Verbindungstest (nur für Admins, nennt Ordnernamen der NAS)."""
+    key = "folder_row" if kind == "pm5" else "folder"
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_pool, _explain_sync, cfg, key)
+    except Exception as e:  # noqa: BLE001 – dann bleibt es bei der allgemeinen Meldung
+        logger.info("Ordnerprüfung nicht möglich: %s", e)
+        return None
 
 
 def _size_sync(cfg: dict[str, Any], rel: str) -> int:

@@ -36,6 +36,7 @@ import { VideoPicker } from '../components/VideoPicker'
 import { ConnectPanel, useConnection } from '../components/ConnectPanel'
 import { SafetyClipDialog } from '../components/SafetyClip'
 import { Running } from './LiveRunning'
+import { ExtrasLinks } from '../components/ExtrasLinks'
 import { SessionReport } from '../components/SessionReport'
 
 export default function Live() {
@@ -697,6 +698,18 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
             <Settings2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" /> Plan angepasst: {n}
           </div>
         ))}
+
+        {!nextPart && workout.after && workout.planSessionId && (
+          <div className="rounded-3xl border border-line bg-panel/80 p-5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Noch dran</div>
+            <p className="mt-1 text-sm text-slate-300">
+              {workout.after.strength ? 'Erst Kraft, solange die Muskeln warm sind, dann dehnen.' : 'Zum Abschluss ein paar Minuten dehnen.'}
+            </p>
+            <div className="mt-3">
+              <ExtrasLinks psId={workout.planSessionId} part={workout.part ?? 0} after={workout.after} big />
+            </div>
+          </div>
+        )}
 
         {result && !workout.assessment && !nextPart && (
           <FeedbackCard sessionId={result.session.id} planned={!!workout.planSessionId} />

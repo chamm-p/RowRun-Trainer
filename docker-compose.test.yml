@@ -3,7 +3,7 @@
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm testvideos
 #   docker compose -f docker-compose.yml -f docker-compose.test.yml up -d nas-test
 #
-# In der Web-App unter Einstellungen → Laufvideos: NAS „nas-test“, Freigabe „videos“,
+# In der Web-App unter Einstellungen → Trainingsvideos: NAS „nas-test“, Freigabe „videos“,
 # Benutzer „rowrun“, Passwort „rowrun-test“.
 
 services:

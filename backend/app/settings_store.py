@@ -71,7 +71,7 @@ def oidc_usable(cfg: dict[str, Any], base_url: str) -> bool:
 
 
 async def get_video_source(db: AsyncSession) -> dict[str, Any]:
-    """NAS-Freigabe mit den Laufvideos (siehe app.video_source)."""
+    """NAS-Freigabe mit den Trainingsvideos (siehe app.video_source)."""
     from app.video_source import DEFAULT_SOURCE
 
     stored = await get_value(db, "video_source", {}) or {}

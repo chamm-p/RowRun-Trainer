@@ -8,6 +8,7 @@ interface HistoryStore {
   load: () => Promise<void>
   add: (s: SessionSummary) => void
   replace: (s: SessionSummary) => void
+  remove: (id: string) => void
 }
 
 // Einheiten liegen pro Nutzer auf dem Server; hier nur zwischengespeichert.
@@ -19,5 +20,6 @@ export const useHistory = create<HistoryStore>((set) => ({
     set({ sessions, loaded: true })
   },
   add: (s) => set((st) => ({ sessions: [s, ...st.sessions] })),
+  remove: (id) => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== id) })),
   replace: (s) => set((st) => ({ sessions: st.sessions.map((x) => (x.id === s.id ? s : x)) })),
 }))

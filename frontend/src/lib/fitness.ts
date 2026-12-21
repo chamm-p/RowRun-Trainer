@@ -32,5 +32,7 @@ export function goalLabel(g: Goal): string {
   if (g.label) return g.label
   if (g.type === 'duration') return `${g.minutes} min am Stück ${g.kind === 'pm5' ? 'rudern' : 'laufen'}`
   if (g.type === 'weight_loss') return 'Abnehmen'
+  if (g.type === 'endurance') return 'Ausdauer steigern'
+  if (g.type === 'strength') return 'Kraft & Ausdauer'
   return `Fitnesslevel ${g.level.toString().replace('.', ',')} ${g.kind === 'pm5' ? 'Rudern' : 'Laufen'}`
 }

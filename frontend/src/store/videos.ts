@@ -8,6 +8,7 @@ export interface Video {
   id: string
   name: string
   path: string
+  kind: DeviceKind // aus dem Lauf- oder dem Ruder-Ordner
   size: number
   base_speed_kmh: number
   duration_s: number | null
@@ -18,6 +19,7 @@ interface VideoStore {
   videos: Video[]
   configured: boolean
   error: string | null
+  errors: Partial<Record<DeviceKind, string>> // Ordner eines Geräts nicht lesbar
   mediaToken: string | null
   loaded: boolean
   loading: boolean
@@ -29,6 +31,7 @@ export const useVideos = create<VideoStore>((set, get) => ({
   videos: [],
   configured: false,
   error: null,
+  errors: {},
   mediaToken: null,
   loaded: false,
   loading: false,
@@ -36,10 +39,10 @@ export const useVideos = create<VideoStore>((set, get) => ({
     if (get().loading) return
     set({ loading: true })
     try {
-      const r = await api<{ configured: boolean; videos: Video[]; error: string | null; media_token: string | null }>(
+      const r = await api<{ configured: boolean; videos: Video[]; error: string | null; errors: VideoStore['errors']; media_token: string | null }>(
         '/api/videos',
       )
-      set({ videos: r.videos, configured: r.configured, error: r.error, mediaToken: r.media_token, loaded: true })
+      set({ videos: r.videos, configured: r.configured, error: r.error, errors: r.errors, mediaToken: r.media_token, loaded: true })
     } catch (e) {
       set({ error: (e as Error).message, loaded: true })
     } finally {
@@ -54,11 +57,6 @@ export const useVideos = create<VideoStore>((set, get) => ({
 
 export function streamUrl(id: string, token: string | null): string {
   return `/api/videos/${id}/stream?t=${encodeURIComponent(token ?? '')}`
-}
-
-/** Ruder- oder Laufvideo? Ruder-Videos liegen in einem Ordner/mit Namen „Rudern“ bzw. „Row“. */
-export function videoKind(v: Pick<Video, 'path'>): DeviceKind {
-  return /rud|row/i.test(v.path) ? 'pm5' : 'myrun'
 }
 
 /** Gewähltes Video je Gerät (null = ohne Video). Bleibt auf dem Gerät gespeichert. */

@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { ClipboardList, History, House, LogOut, Play, Settings, TrendingUp } from 'lucide-react'
+import { ClipboardList, Dumbbell, History, House, LogOut, Play, Settings, TrendingUp } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { markLoggedOut, useAuth } from '../auth/store'
 
@@ -9,6 +9,7 @@ const NAV = [
   { to: '/train', label: 'Freies Training', short: 'Frei', icon: Play },
   { to: '/history', label: 'Verlauf', short: 'Verlauf', icon: History },
   { to: '/progress', label: 'Fortschritt', short: 'Fortschritt', icon: TrendingUp },
+  { to: '/exercises', label: 'Übungen', short: 'Übungen', icon: Dumbbell, desktopOnly: true }, // unten wäre es zu eng
   { to: '/settings', label: 'Einstellungen', short: 'Mehr', icon: Settings },
 ]
 
@@ -129,7 +130,7 @@ export default function Layout() {
       {/* iPhone: Tab-Leiste unten */}
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-ink/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
         <div className="grid grid-cols-6">
-          {NAV.map((n) => (
+          {NAV.filter((n) => !n.desktopOnly).map((n) => (
             <NavLink
               key={n.to}
               to={n.to}

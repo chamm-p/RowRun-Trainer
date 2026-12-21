@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api } from '../auth/api'
 import type { Intensity, Step } from '../data/workouts'
 import type { Category, DeviceKind } from '../live/types'
+import type { Extras } from './extras'
 
 export type PlanType = 'row' | 'run' | 'combo' | 'daymix'
 
@@ -9,7 +10,16 @@ export type Goal =
   | { type: 'distance_time'; kind: DeviceKind; distance_m: number; time_s: number; label?: string }
   | { type: 'duration'; kind: DeviceKind; minutes: number; label?: string }
   | { type: 'level'; kind: DeviceKind; level: number; label?: string }
-  | { type: 'weight_loss'; kind: DeviceKind; label?: string }
+  | { type: 'weight_loss'; kind?: DeviceKind; label?: string }
+  // Nur für Pläne mit beiden Geräten (Kombi, Tages-Mix)
+  | { type: 'endurance'; kind?: undefined; label?: string }
+  | { type: 'strength'; kind?: undefined; label?: string }
+
+/** Vom Backend ergänzt: sanfter Einstieg für ein ungewohntes Gerät. */
+export interface Ramp {
+  kind: DeviceKind
+  estimated: boolean
+}
 
 export interface PlanPart {
   kind: DeviceKind
@@ -19,6 +29,7 @@ export interface PlanPart {
   steps: Step[]
   damper?: number
   hr_max?: number
+  after?: Extras // Kraft und Dehnen nach diesem Teil
 }
 
 export interface PlanSession {
@@ -42,7 +53,7 @@ export interface PlanLogEntry {
 export interface Plan {
   id: string
   plan_type: PlanType
-  goal: Goal
+  goal: Goal & { ramp?: Ramp }
   start_date: string
   target_date: string
   days_per_week: number
@@ -53,8 +64,9 @@ export interface Plan {
   current_week: number
   log: PlanLogEntry[]
   goal_status: {
-    kind: DeviceKind
+    kind: DeviceKind | null
     level: number | null
+    levels?: { kind: DeviceKind; start: number; now: number }[]
     predicted_s?: number
     goal_s?: number
     needed_level?: number
@@ -102,6 +114,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
   calm: 'Ruhige Ausdauer',
   calm_long: 'Längere ruhige Einheit',
   incline: 'Steigungslauf',
+  power: 'Kraftintervalle',
 }
 
 export function nextSession(plan: Plan | null): PlanSession | undefined {

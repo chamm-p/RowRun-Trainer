@@ -132,13 +132,14 @@ async def test_oidc(req: TestIn, _: User = Depends(require_admin)):
     }
 
 
-# ───────────────────────────── Laufvideos (NAS) ─────────────────────────────
+# ───────────────────────────── Trainingsvideos (NAS) ─────────────────────────────
 
 
 class VideoSourceIn(BaseModel):
     server: str = ""
     share: str = ""
     folder: str = ""
+    folder_row: str = ""
     username: str = ""
     password: str | None = None  # None = unverändert lassen, "" = löschen
     port: int = 445
@@ -149,15 +150,21 @@ def _video_out(cfg: dict) -> dict:
         "server": cfg["server"],
         "share": cfg["share"],
         "folder": cfg["folder"],
+        "folder_row": cfg["folder_row"],
         "username": cfg["username"],
         "password_set": bool(cfg.get("password")),
         "port": cfg["port"],
     }
 
 
+def _clean_folder(value: str) -> str:
+    return "/".join(p for p in value.replace("\\", "/").split("/") if p and p not in (".", ".."))
+
+
 def _clean_source(req: VideoSourceIn, current: dict) -> dict:
     server = req.server.strip()
-    share = req.share.strip().strip("/\\")
+    # Freigabe mit angehängtem Pfad („Public/Videos“ oder „Public\Videos“): Rest gehört zu den Ordnern.
+    share, _, below = _clean_folder(req.share.strip()).partition("/")
     # „smb://nas/freigabe/ordner“ oder „\\nas\freigabe\ordner“ in das Server-Feld kopiert? Zerlegen.
     raw = server.replace("\\", "/")
     if raw.lower().startswith("smb://") or raw.startswith("//"):
@@ -167,10 +174,13 @@ def _clean_source(req: VideoSourceIn, current: dict) -> dict:
             share = parts[1]
         if len(parts) > 2 and not req.folder.strip():
             req.folder = "/".join(parts[2:])
-    folder = "/".join(p for p in req.folder.replace("\\", "/").split("/") if p and p not in (".", ".."))
+    folder = _clean_folder(f"{below}/{req.folder}")
+    folder_row = _clean_folder(f"{below}/{req.folder_row}") if _clean_folder(req.folder_row) else ""
+    if folder_row and folder_row.lower() == folder.lower():
+        raise HTTPException(status_code=422, detail="Laufen und Rudern brauchen verschiedene Ordner.")
     if not 1 <= req.port <= 65535:
         raise HTTPException(status_code=422, detail="Ungültiger Port")
-    new = {**current, "server": server, "share": share, "folder": folder, "username": req.username.strip(), "port": req.port}
+    new = {**current, "server": server, "share": share, "folder": folder, "folder_row": folder_row, "username": req.username.strip(), "port": req.port}
     if req.password is not None:
         new["password"] = req.password
     return new
@@ -198,7 +208,11 @@ async def test_video_settings(req: VideoSourceIn, db: AsyncSession = Depends(get
         return {"ok": False, "error": "Bitte NAS und Freigabe angeben."}
     video_source.reset_sessions()
     try:
-        files = await video_source.list_videos(cfg)
+        files, errors = await video_source.list_videos(cfg)
     except video_source.VideoSourceError as e:
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "count": len(files), "examples": [f.name for f in files[:5]]}
+    for kind in errors:
+        same = kind == "pm5" and not cfg["folder_row"]
+        errors[kind] = await video_source.explain(cfg, "myrun" if same else kind) or errors[kind]
+    kinds = [video_source.kind_of(cfg, f.rel) for f in files]
+    return {"ok": not errors, "counts": {k: kinds.count(k) for k in ("myrun", "pm5")}, "errors": errors}

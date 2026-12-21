@@ -66,6 +66,89 @@ def main() -> None:
         elif goal["type"] != "level":
             assert items[-1]["category"] == "goal", items[-1]["category"]
 
+    # Kombi und Tages-Mix: sanfter Einstieg für das ungewohnte Gerät, Schätzung ohne Test
+    base = dict(resting_hr=60, max_hr=None, birth_year=date.today().year - 40)
+    beginner = SimpleNamespace(capacity_row=130.0, capacity_run=7.0, **base)
+    untested = SimpleNamespace(capacity_row=130.0, capacity_run=None, **base)
+    weak_row = SimpleNamespace(capacity_row=60.0, capacity_run=11.0, **base)
+    fit = SimpleNamespace(capacity_row=130.0, capacity_run=11.0, **base)
+    assert planner.starting_ramp("combo", fit) is None and planner.starting_ramp("run", beginner) is None
+    assert planner.starting_ramp("combo", untested) == {"kind": "myrun", "estimated": True}
+    assert planner.starting_ramp("daymix", weak_row)["kind"] == "pm5"
+    caps, missing = planner.caps_with_estimate(untested)
+    assert missing == {"myrun"} and fitness.level("myrun", caps["myrun"]) == fitness.level("pm5", 130.0) - 1
+
+    def minutes(p):
+        return sum(s["duration_s"] for s in p["steps"]) / 60
+
+    for name, prof in (("Laufanfänger", beginner), ("ohne Lauftest", untested), ("schwach im Rudern", weak_row), ("fit", fit)):
+        for plan_type in ("combo", "daymix"):
+            for goal_type in planner.NEUTRAL_GOALS:
+                for days in (2, 3, 4):
+                    ramp = planner.starting_ramp(plan_type, prof)
+                    goal = {"type": goal_type, **({"ramp": ramp} if ramp else {})}
+                    plan = SimpleNamespace(
+                        plan_type=plan_type, goal=goal, start_date=start, target_date=start + timedelta(weeks=10),
+                        days_per_week=days, intensity=1.0, volume=1.0,
+                    )
+                    items = planner.generate(plan, prof)
+                    assert len(items) == planner.plan_weeks(plan.start_date, plan.target_date) * days
+                    show = days == 3 and goal_type == "strength" and name in ("Laufanfänger", "schwach im Rudern")
+                    if show:
+                        print(f"\n{plan_type} · {name} · {goal_type}")
+                    for week in range(10):
+                        parts = [p for it in items if it["week"] == week for p in it["parts"]]
+                        run = sum(minutes(p) for p in parts if p["kind"] == "myrun")
+                        row = sum(minutes(p) for p in parts if p["kind"] == "pm5")
+                        assert run and row, (name, plan_type, goal_type, days, week)
+                        if ramp and week < len(planner.RAMP_SHARE):
+                            assert all(p["intensity"] == "locker" for p in parts if p["kind"] == ramp["kind"])
+                            if days > 2:
+                                weak_min = run if ramp["kind"] == "myrun" else row
+                                assert weak_min / (run + row) < 0.55, (name, plan_type, goal_type, days, week, weak_min, run + row)
+                        for p in parts:
+                            for s in p["steps"]:
+                                assert s["duration_s"] > 0
+                                assert "speed_kmh" in s if p["kind"] == "myrun" else "pace_s_per_500m" in s
+                        if show and week in (0, 2, 4, 6, 9):
+                            print(f"  Woche {week + 1}: Rudern {row:3.0f} min, Laufen {run:3.0f} min")
+                            for it in items:
+                                if it["week"] == week:
+                                    print(f"     {it['title']:<44}", " | ".join(p["subtitle"] for p in it["parts"]))
+
+    # Ohne Test: ruhige Einheiten ersetzen die Schätzung, aber nur für Geräte im Plan
+    ran = SimpleNamespace(kind="myrun", avg_hr=140, duration_s=1500, category="easy", avg_watts=None, avg_speed_kmh=8.0,
+                          avg_incline_pct=1.0, feedback=None, level_adjust_pct=0)
+    for plan_type, expected in (("row", False), ("combo", True)):
+        prof = SimpleNamespace(**vars(untested))
+        plan = SimpleNamespace(plan_type=plan_type, goal={"type": "endurance"}, intensity=1.0, volume=1.0, log=[])
+        planner.evaluate_week(plan, prof, 0, [], [ran], 60, 180)
+        assert bool(prof.capacity_run) is expected
+    assert prof.capacity_row == 130.0
+
+    # Kraft und Dehnen: Kraft nie nach harten Einheiten, Dehnen nach jeder
+    for goal_type, days in (("endurance", 3), ("strength", 4), ("distance_time", 2)):
+        goal = {"type": goal_type, "extras": {"strength": True, "stretch": True}}
+        plan_type = "combo"
+        if goal_type == "distance_time":
+            goal.update(kind="myrun", distance_m=5000, time_s=1800)
+            plan_type = "run"
+        plan = SimpleNamespace(plan_type=plan_type, goal=goal, start_date=start, target_date=start + timedelta(weeks=8),
+                               days_per_week=days, intensity=1.0, volume=1.0)
+        items = planner.generate(plan, fit)
+        for week in range(8):
+            ws = [it for it in items if it["week"] == week]
+            strong = [it for it in ws if "strength" in it["parts"][-1].get("after", {})]
+            assert strong and all(it["category"] not in planner.HARD for it in strong) or days == 2, (goal_type, week)
+            assert all("stretch" in it["parts"][-1]["after"] for it in ws)
+            assert len(strong) <= (days if goal_type == "strength" else 2)
+        ex = items[0]["parts"][-1]["after"]
+        print(f"\nZusatz {goal_type}: Kraft {[len([i for i in items if 'strength' in i['parts'][-1]['after'] and i['week'] == 0])]}× in Woche 1",
+              ex.get("strength"), ex["stretch"])
+    plain = SimpleNamespace(plan_type="run", goal={"type": "duration", "kind": "myrun", "minutes": 30}, start_date=start,
+                            target_date=start + timedelta(weeks=4), days_per_week=3, intensity=1.0, volume=1.0)
+    assert not any("after" in p for it in planner.generate(plain, fit) for p in it["parts"])
+
     # Anpassung bleibt in Grenzen
     plan = SimpleNamespace(intensity=1.0, log=[])
     for _ in range(20):

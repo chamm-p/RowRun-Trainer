@@ -6,14 +6,15 @@ import { useAuth } from '../auth/store'
 import { fmtTime } from '../lib/format'
 import type { DeviceKind } from '../live/types'
 import { THEME } from '../lib/theme'
-import { streamUrl, useVideoChoice, useVideos, videoKind, type Video } from '../store/videos'
+import { streamUrl, useVideoChoice, useVideos, type Video } from '../store/videos'
 
 const SPEEDS = Array.from({ length: 37 }, (_, i) => 4 + i * 0.5)
 
 /** Video aus dem NAS-Ordner wählen (nur Videos für dieses Gerät). */
 export function VideoPicker({ kind }: { kind: DeviceKind }) {
-  const { videos: all, configured, error, mediaToken, loaded, loading, load, update } = useVideos()
-  const videos = all.filter((v) => videoKind(v) === kind)
+  const { videos: all, configured, error: sourceError, errors, mediaToken, loaded, loading, load, update } = useVideos()
+  const videos = all.filter((v) => v.kind === kind)
+  const error = sourceError ?? errors[kind]
   const videoId = useVideoChoice((s) => s.ids[kind] ?? null)
   const choose = (id: string | null) => useVideoChoice.getState().choose(kind, id)
   const isAdmin = useAuth((s) => s.user?.role === 'admin')
@@ -81,7 +82,12 @@ export function VideoPicker({ kind }: { kind: DeviceKind }) {
           </div>
           {videos.length === 0 && (
             <p className="mt-1 text-xs text-slate-500">
-              {kind === 'pm5' ? 'Keine Ruder-Videos (Ordner „Rudern“ auf der NAS).' : 'Keine Laufvideos im Ordner.'}
+              {kind === 'pm5' ? 'Noch keine Ruder-Videos.' : 'Noch keine Laufvideos.'}{' '}
+              {isAdmin && (
+                <Link to="/settings" className="underline">
+                  Ordner einstellen
+                </Link>
+              )}
             </p>
           )}
         </>
