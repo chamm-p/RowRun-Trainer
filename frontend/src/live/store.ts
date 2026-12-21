@@ -66,6 +66,7 @@ export interface DeviceLive {
   control: Control // Laufbandsteuerung (nur MyRun)
   goalBase: number | null // Strecke am Ende des Warm-ups (Ziel „Distanz“ zählt ab hier)
   cooldownAt: number | null // Trainingszeit, ab der das Auslaufen läuft (Hauptteil geschafft)
+  beltWait: boolean // Laufband läuft noch an: Zeit, Ghost und Plan stehen, bis das Band Tempo meldet
 }
 
 interface LiveStore {
@@ -120,6 +121,7 @@ interface Acc {
 }
 
 const accs: Partial<Record<DeviceKind, Acc>> = {}
+const BELT_MOVING_KMH = 0.3 // ab diesem gemeldeten Tempo läuft das Band
 const timers: Partial<Record<DeviceKind, ReturnType<typeof setInterval>>> = {}
 const payloads: Partial<Record<DeviceKind, Record<string, unknown>>> = {}
 const sources: Partial<Record<DeviceKind, Source>> = {}
@@ -159,6 +161,7 @@ function initialDevice(kind: DeviceKind): DeviceLive {
     control: CONTROL_OFF,
     goalBase: null,
     cooldownAt: null,
+    beltWait: false,
   }
 }
 
@@ -415,6 +418,15 @@ export const useLive = create<LiveStore>((set, get) => {
       }
     }
 
+    if (acc.source === 'bridge' && dev.beltWait) {
+      // Band läuft an (dauert 5–10 s): erst zählen, wenn es Tempo meldet.
+      const r = freshReading(kind)
+      if ((r?.speed_kmh ?? 0) < BELT_MOVING_KMH) {
+        if (r?.distance_m != null) acc.lastDist = r.distance_m // Zählerstand mitführen, nichts anrechnen
+        return
+      }
+      patch(kind, { beltWait: false })
+    }
     if (acc.source === 'bridge') {
       // Echte Werte: Zeit führt die App (pausierbar), Distanz kommt als Zählerstand vom Gerät.
       acc.t += dt
@@ -512,7 +524,7 @@ export const useLive = create<LiveStore>((set, get) => {
         accs[kind] = newAcc(sources[kind] ?? 'sim', kind) // Startzeit erst nach dem Countdown
         const c = get().devices[kind].control
         if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
-        patch(kind, { phase: 'running', countdown: null })
+        patch(kind, { phase: 'running', countdown: null, beltWait: kind === 'myrun' && sources[kind] === 'bridge' })
         run(kind)
       }
       // Am Laufband gestartet: Das Band läuft schon, kein Countdown.
@@ -539,7 +551,8 @@ export const useLive = create<LiveStore>((set, get) => {
       if (c.mode !== 'off' && c.target) belt({ type: 'set', ...c.target })
       const acc = accs[kind]
       if (acc) acc.lastDist = null // Weg während der Pause nicht mitzählen
-      patch(kind, { phase: 'running' })
+      // Das Band muss nach der Pause wieder anlaufen
+      patch(kind, { phase: 'running', beltWait: kind === 'myrun' && acc?.source === 'bridge' })
       run(kind)
     },
     stop: (kind) => {

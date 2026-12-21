@@ -543,6 +543,12 @@ function Notices({ dev }: { dev: DeviceLive }) {
   const error = useControlError(dev)
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2 space-y-2 px-3">
+      {dev.beltWait && dev.phase === 'running' && (
+        <div className="mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl border border-amber-300/40 bg-black/80 px-3 py-1.5 text-sm font-semibold text-amber-200">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-amber-300" />
+          Band läuft an – die Zeit startet, sobald es sich bewegt
+        </div>
+      )}
       <PendingBanner dev={dev} />
       {error && (
         <div className="mx-auto w-fit max-w-full rounded-xl border border-rose-400/30 bg-rose-950/90 px-3 py-1.5 text-sm text-rose-200">
