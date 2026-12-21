@@ -635,3 +635,33 @@ useDevices.subscribe((s) => {
     live.resume('myrun')
   }
 })
+
+// ───────────── Hebel am Laufband ─────────────
+// Verstellt man Tempo oder Steigung am Gerät, übernimmt die Bridge den Wert (über dem Höchsttempo
+// fährt sie zurück) und meldet ihn. Die App übernimmt ihn ebenfalls und schaltet die Automatik ab –
+// wie bei einem Tipp auf Plus oder Minus in der App.
+let leverPrev: number | undefined
+useDevices.subscribe((s) => {
+  const lever = s.live.myrun?.lever
+  if (!lever || lever.n === leverPrev) return
+  const first = leverPrev === undefined
+  leverPrev = lever.n
+  if (first || sources.myrun !== 'bridge') return // alte Meldung nach dem Verbinden
+  const dev = useLive.getState().devices.myrun
+  if (dev.phase !== 'running' || dev.control.mode === 'off') return
+  const auto = dev.control.mode === 'auto'
+  useLive.setState((st) => ({
+    devices: {
+      ...st.devices,
+      myrun: {
+        ...st.devices.myrun,
+        control: {
+          mode: 'manual',
+          target: { speed: lever.speed, incline: lever.incline },
+          pending: null,
+          error: auto ? 'Am Laufband per Hebel verstellt – Automatik aus, Plus/Minus und Hebel gehen weiter' : null,
+        },
+      },
+    },
+  }))
+})

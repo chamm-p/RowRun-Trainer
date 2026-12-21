@@ -49,11 +49,13 @@ class BeltController:
         self.setpoint: tuple[float, float] | None = None
         self.measured: tuple[float, float] = (0.0, 0.0)
         self.blocked: str | None = None  # Grund, falls am Gerät gestoppt
+        self.limit = bridge_max_speed  # Höchsttempo aus dem letzten Befehl (Profil), gilt auch für die Hebel
 
     def set_target(self, speed: float, incline: float, user_max: float | None) -> tuple[float, float]:
         if self.blocked:
             raise ValueError(f"{self.blocked} – in der App pausieren und fortsetzen")
         limit = min(self.bridge_max, user_max or SPEED_MAX)
+        self.limit = limit
         self.target = (clamp_speed(speed, limit), clamp_incline(incline))
         return self.target
 
@@ -69,6 +71,16 @@ class BeltController:
             log.warning("%s – Steuerung gesperrt, bis die App pausiert", reason)
         self.target = self.setpoint = None
         self.blocked = reason
+
+    def adopt(self, speed: float, incline: float) -> tuple[float, float]:
+        """Am Gerät per Hebel verstellt: neuen Wert übernehmen statt zurückzustellen.
+
+        Über dem Höchsttempo fährt die Bridge auf die Grenze zurück (Rampe wie sonst).
+        """
+        new = (clamp_speed(speed, self.limit), clamp_incline(incline))
+        self.setpoint = (round(speed, 1), round(incline, 1))
+        self.target = new
+        return new
 
     def freeze(self) -> None:
         """Verbindung zum Server weg: aktuellen Stand halten, nichts mehr ändern."""

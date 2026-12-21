@@ -81,9 +81,10 @@ sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
   Laufband einschlafen kann. Öffnest du ein Lauftraining in der App, verbindet sie sich sofort
   wieder. Einstellbar mit `idle_disconnect_s` in der `config.yaml` (0 = nie trennen).
   Direkter Test ohne App: `tools/zulu_control_test.py` (startet das Band, max. 3 km/h).
-  Hebel am Laufband: Ob die MyRun die Tempo- und Steigungshebel während der App-Steuerung
-  freigibt, ist nicht dokumentiert. Zum Ausprobieren `zulu_control_test.py --seconds 30 --joystick 0`
-  bzw. `--joystick 1`, dabei die Hebel bewegen.
+  Hebel am Laufband (ab Bridge 0.6.0): Tempo und Steigung lassen sich auch während der App-Steuerung
+  an den Hebeln verstellen. Die Bridge übernimmt den neuen Wert, statt zurückzustellen, und die App
+  schaltet die Automatik ab (wie bei Plus/Minus in der App). Über dem Höchsttempo im Profil fährt die
+  Bridge auf die Grenze zurück.
 
 ## Sicherheit der Laufbandsteuerung
 

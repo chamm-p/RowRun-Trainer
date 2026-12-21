@@ -26,7 +26,7 @@ from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -38,7 +38,7 @@ LIVE_FIELDS = (
     "elapsed_s", "distance_m", "calories",
     "pace_s_per_500m", "watts", "spm", "drag_factor", "workout_state", "rowing_state",
     "speed_kmh", "pace_s_per_km", "incline_pct", "belt_stopped",
-    "belt_state", "control_error",
+    "belt_state", "control_error", "lever",
 )
 
 

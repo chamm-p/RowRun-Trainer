@@ -79,6 +79,9 @@ class Treadmill(TreadmillBase):
         self._own_stop_until = 0.0
         self.belt = BeltState()
         self._belt_state: str | None = None
+        self._lever_since: float | None = None
+        self._lever_n = 0
+        self._lever_ref: tuple[tuple[float, float], float, float] | None = None
 
     # ───────────── Befehle ─────────────
 
@@ -174,6 +177,7 @@ class Treadmill(TreadmillBase):
                 if "elapsed_s" in s:
                     self.belt.on_elapsed(s["elapsed_s"], time.monotonic())
                 self.bridge.update(s)
+                self._check_lever(s)
                 self._publish_belt_state()
                 if self._belt_state in ("running", "paused") or self.ctl.target is not None:
                     self.bridge.touch()  # Lauf aktiv: nicht wegen Leerlauf trennen
@@ -197,6 +201,52 @@ class Treadmill(TreadmillBase):
                 self.ctl.reset()
                 self.client = None
                 self._controlled = self._started = False
+
+    LEVER_HOLD_S = 1.0  # so lange muss eine Abweichung bestehen
+    LEVER_SPEED = 0.2  # km/h
+    LEVER_INCLINE = 0.5  # %
+
+    def _check_lever(self, s: dict[str, Any]) -> None:
+        """Hebel am Laufband erkennen und den neuen Wert übernehmen statt zurückzustellen.
+
+        Nach einem eigenen Befehl läuft das Band erst noch auf den Wert zu (Steigung braucht lange).
+        Darum zählt nicht die Abweichung selbst, sondern ob sie wieder wächst: Entfernt sich das Band
+        länger als 1 s um mehr als 0,2 km/h bzw. 0,5 % von seiner größten Annäherung an unseren
+        Befehl, hat jemand am Gerät verstellt. Während die Bridge eine Rampe fährt, wird nicht geprüft.
+        """
+        sp, ctl = self.ctl.setpoint, self.ctl
+        speed, incline = s.get("speed_kmh"), s.get("incline_pct")
+        if sp is None or ctl.target != sp or not self._started or speed is None or speed < 0.5:
+            self._lever_since = None
+            self._lever_ref = None
+            return
+        if self._lever_ref is None or self._lever_ref[0] != sp:
+            self._lever_ref = (sp, abs(speed - sp[0]), abs((sp[1] if incline is None else incline) - sp[1]))
+        _, best_speed, best_incline = self._lever_ref
+        dev_speed = abs(speed - sp[0])
+        dev_incline = abs(incline - sp[1]) if incline is not None else 0.0
+        self._lever_ref = (sp, min(best_speed, dev_speed), min(best_incline, dev_incline))
+        moved = dev_speed - best_speed >= self.LEVER_SPEED or dev_incline - best_incline >= self.LEVER_INCLINE
+        now = time.monotonic()
+        if not moved:
+            self._lever_since = None
+            return
+        if self._lever_since is None:
+            self._lever_since = now
+            return
+        if now - self._lever_since < self.LEVER_HOLD_S:
+            return
+        self._lever_since = None
+        if incline is None or dev_incline - best_incline < self.LEVER_INCLINE:
+            incline = sp[1]  # nur das Tempo verstellt; Steigung läuft evtl. noch nach
+        speed_set = round(speed, 1) if dev_speed - best_speed >= self.LEVER_SPEED else sp[0]
+        new = ctl.adopt(speed_set, incline)
+        self._incline = round(incline, 1)  # das Gerät steht schon dort, nicht erneut senden
+        self._lever_ref = None
+        self._lever_n += 1
+        log.info("Hebel am Laufband: %.1f km/h, %.1f %%%s", speed_set, incline,
+                 f" – über dem Höchsttempo, zurück auf {new[0]:.1f}" if new[0] < speed_set else "")
+        self.bridge.update({"lever": {"n": self._lever_n, "speed": new[0], "incline": new[1]}})
 
     def _publish_belt_state(self) -> None:
         state = self.belt.state(time.monotonic())

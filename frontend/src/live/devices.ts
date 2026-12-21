@@ -36,6 +36,7 @@ export interface Reading {
   pace_s_per_km?: number
   incline_pct?: number
   belt_stopped?: boolean // am Laufband gestoppt: Bridge nimmt bis zur Pause keine Tempo-Befehle an
+  lever?: { n: number; speed: number; incline: number } // am Laufband per Hebel verstellt (n zählt hoch)
   belt_state?: 'running' | 'paused' | 'idle' // läuft das Band (auch am Gerät gestartet)? fehlt = noch unklar
   control_error?: string // Bridge konnte einen bestätigten Befehl nicht ans Band schreiben
   hr?: number
