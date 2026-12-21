@@ -69,10 +69,12 @@ Die Bridge sucht selbst nach dem Gerätetyp aus der Config. Man muss keine Adres
 
 - **Mehrere Treffer:** Das Gerät mit dem stärksten Signal wird genommen. Dabei steht der Pi
   ohnehin direkt am Gerät.
-- **Merken:** Das gefundene Gerät wird lokal gespeichert (`~/.zulu-bridge/state.json`) und
-  bei jedem Start zuerst gesucht. Erst wenn es länger nicht auftaucht, sucht die Bridge wieder breit.
+- **Merken:** Das verbundene Gerät wird lokal gespeichert (`~/.zulu-bridge/state.json`).
+  Danach sucht die Bridge nur noch dieses eine Gerät, bis es in der App verworfen wird.
 - **Neu suchen:** In der Web-App gibt es pro Bridge „Gerät neu suchen“. Die Bridge vergisst dann
-  das gemerkte Gerät.
+  das gemerkte Gerät. Dasselbe geht vor dem Start über „Anderes Gerät“.
+- **Start erst mit Verbindung:** Vor dem Training zeigt die App den Verbindungsaufbau
+  (Server, Bridge, Gerät). Gestartet werden kann erst, wenn das Gerät verbunden ist.
 - Die Web-App zeigt pro Bridge: online, gefundenes Gerät (Name, Signal), verbunden ja/nein.
 - Die PM5-Erkennung über den Laufband-Typ ist wichtig, weil neuere PM5-Firmware eventuell
   ebenfalls FTMS anbietet. Ohne den Typ-Filter könnte der Lauf-Pi den PM5 erwischen.

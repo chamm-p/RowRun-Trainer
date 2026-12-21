@@ -177,7 +177,7 @@ function DeviceCard({ kind, live }: { kind: DeviceKind; live: DeviceLive }) {
               {bridge.simulated ? ' · Simulation' : ''}
             </span>
           ) : (
-            <span>Keine Bridge online · Simulation</span>
+            <span>Keine Bridge online</span>
           )}
         </div>
       </div>

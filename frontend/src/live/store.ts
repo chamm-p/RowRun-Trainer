@@ -71,7 +71,7 @@ interface LiveStore {
   devices: Record<DeviceKind, DeviceLive>
   simSpeed: number // Zeitraffer für die Simulation (1 = Echtzeit)
   setSimSpeed: (n: number) => void
-  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode; countdown?: boolean }) => void
+  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode; countdown?: boolean; demo?: boolean }) => void
   pause: (kind: DeviceKind) => void
   resume: (kind: DeviceKind) => void
   stop: (kind: DeviceKind) => void
@@ -184,7 +184,7 @@ function body(): Body | null {
 const maxSpeed = () => useProfile.getState().profile?.max_speed_kmh ?? 16
 
 /** Laufbandsteuerung zum Start: Plan-Einheit Automatik, sonst Manuell; aus, wenn der Admin sie abschaltet. */
-export function controlFor(w: Workout, canControl = !deviceReady(w.kind) || !!bridgeFor(w.kind)?.control): ControlMode {
+export function controlFor(w: Workout, canControl: boolean): ControlMode {
   if (w.kind !== 'myrun' || !canControl || !useFeatures.getState().treadmillControl) return 'off'
   return w.planSessionId ? 'auto' : 'manual'
 }
@@ -474,12 +474,14 @@ export const useLive = create<LiveStore>((set, get) => {
     simSpeed: 1,
     setSimSpeed: (n) => set({ simSpeed: n }),
     start: (kind, workout, opts) => {
+      // Simuliert wird nur auf ausdrücklichen Wunsch (demo). Ohne Verbindung startet nichts.
+      const real = !opts?.demo
+      if (real && !deviceReady(kind)) return
       clearTimer(kind)
       clearCountdown(kind)
       delete accs[kind]
       delete payloads[kind]
       const dev = get().devices[kind]
-      const real = deviceReady(kind)
       sources[kind] = real ? 'bridge' : 'sim'
       if (real) setDeviceSession(kind, true) // Bridge verbindet den Pulssensor dieser Person
       // Mit echter Bridge nur steuern, wenn das Laufband es kann.

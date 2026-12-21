@@ -161,6 +161,7 @@ class Hub:
             "state": b.get("state") if online else "offline",
             "simulated": bool(b.get("simulated")),
             "device": b.get("device") if online else None,
+            "known": b.get("known"),  # gemerktes Gerät {address, name}, auch wenn es gerade nicht verbunden ist
             "control": bool(b.get("control")) and online,
             "max_speed_kmh": b.get("max_speed_kmh"),
             "hr": b.get("hr") if online else None,

@@ -14,6 +14,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../auth/api'
 import { Card, SectionTitle } from '../components/ui'
 import { bridgeAction, useDevices, type BridgeView } from '../live/devices'
@@ -76,7 +77,7 @@ function stateText(b: BridgeView): string {
       ? 'PM5 ruht – verbindet sich, sobald du ihn einschaltest oder ein Training öffnest'
       : 'Laufband ruht – verbindet sich, sobald du ein Training öffnest'
   if (b.state === 'connected') return b.device?.name ? `verbunden mit ${b.device.name}` : 'Gerät verbunden'
-  return 'sucht das Gerät …'
+  return b.known ? `sucht ${b.known.name || b.known.address} …` : 'sucht das Gerät …'
 }
 
 function BridgeRow({ b, isAdmin }: { b: BridgeView; isAdmin: boolean }) {
@@ -218,6 +219,16 @@ export function DevicesSection({ isAdmin }: { isAdmin: boolean }) {
             </button>
           </div>
         )}
+        <div className="text-xs text-slate-500">
+          Demo ohne Gerät:{' '}
+          <Link to="/live/run?demo=1" className="underline hover:text-slate-300">
+            Laufen
+          </Link>{' '}
+          ·{' '}
+          <Link to="/live/row?demo=1" className="underline hover:text-slate-300">
+            Rudern
+          </Link>
+        </div>
       </Card>
     </section>
   )

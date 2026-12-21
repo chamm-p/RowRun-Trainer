@@ -58,14 +58,18 @@ def best(rows: list[dict[str, Any]], kind: str) -> Found | None:
 
 
 class Discovery:
-    """Findet das Gerät der Bridge. Ein gefundenes Gerät wird gemerkt und zuerst gesucht."""
+    """Findet das Gerät der Bridge.
 
-    MISSES_BEFORE_BROAD = 3
+    Das zuletzt verbundene Gerät ist gemerkt, und nur dieses wird gesucht. Ein anderes Gerät kommt
+    erst infrage, wenn das gemerkte verworfen wurde (forget, in der App „Anderes Gerät“).
+    """
 
     def __init__(self, kind: str, state_dir: Path):
         self.kind = kind
         self.file = state_dir / "state.json"
         self.misses = 0
+        self._epoch = 0  # zählt jedes Verwerfen
+        self._found_epoch = 0
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -77,32 +81,48 @@ class Discovery:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    @property
+    def known(self) -> dict[str, Any] | None:
+        return self._load().get("device")
+
+    def remember(self, found: Found) -> None:
+        """Erst nach erfolgreicher Verbindung merken, sonst hinge die Bridge an einem Fehltreffer."""
+        if self._found_epoch != self._epoch:
+            return  # wurde während des Verbindens verworfen
+        device = {"address": found.address, "name": found.name}
+        data = self._load()
+        if data.get("device") != device:
+            self._save({**data, "device": device})
+
     def forget(self) -> None:
         data = self._load()
         data.pop("device", None)
         self._save(data)
         self.misses = 0
+        self._epoch += 1
 
     async def find(self) -> Found | None:
         from bleak import BleakScanner
 
-        known = self._load().get("device")
-        if known and self.misses < self.MISSES_BEFORE_BROAD:
+        epoch = self._epoch
+        known = self.known
+        if known:
             async with SCAN_LOCK:
                 device = await BleakScanner.find_device_by_address(known["address"], timeout=10)
-            if device is not None:
-                self.misses = 0
-                return Found(device, known["address"], known.get("name", ""), -60, "gemerktes Gerät")
-            self.misses += 1
-            log.info("Gemerktes Gerät %s nicht gefunden (%d×)", known["address"], self.misses)
-            return None
-
-        rows = await scan(12)
-        hit = best(rows, self.kind)
-        if hit:
+            if epoch != self._epoch:
+                return None  # inzwischen verworfen: neu suchen
+            if device is None:
+                self.misses += 1
+                log.info("Gemerktes Gerät %s nicht gefunden (%d×)", known["address"], self.misses)
+                return None
+            hit = Found(device, known["address"], known.get("name", ""), -60, "gemerktes Gerät")
+        else:
+            hit = best(await scan(12), self.kind)
+            if hit is None:
+                return None
             log.info("Gefunden: %s %s (%d dBm, %s)", hit.address, hit.name, hit.rssi, hit.reason)
-            self._save({**self._load(), "device": {"address": hit.address, "name": hit.name}})
-            self.misses = 0
+        self.misses = 0
+        self._found_epoch = epoch
         return hit
 
 

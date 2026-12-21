@@ -8,7 +8,7 @@
 //   - Stopp-Taste in der App; der Not-Aus am Gerät hat immer Vorrang
 //   - Steuerung ist aus, bis sie für ein Training eingeschaltet wird
 //
-// Solange keine Bridge verbunden ist, folgt der Simulator den Befehlen. Mit Bridge gehen die
+// In der Demo folgt der Simulator den Befehlen. Sonst gehen die
 // Befehle über POST /api/devices/myrun/cmd an `zulu/<bridge>/cmd` (MQTT). Die Bridge begrenzt
 // Tempo und Rampe ein zweites Mal (bridge/zulu_bridge/devices/control.py).
 

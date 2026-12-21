@@ -20,7 +20,7 @@ import {
   type Workout,
 } from '../data/workouts'
 import { controlFor, useLive, type DeviceLive } from '../live/store'
-import { bridgeAction, bridgeFor, useDevices, wakeBridge, type BridgeView } from '../live/devices'
+import { bridgeFor, useDevices, wakeBridge } from '../live/devices'
 import { finishFanfare, unlockAudio } from '../live/sound'
 import { useFeatures } from '../store/features'
 import { usePrefs } from '../store/prefs'
@@ -32,6 +32,7 @@ import { useHistory } from '../store/history'
 import type { PlanSession } from '../store/plan'
 import { fmtLevel, useProfile } from '../store/profile'
 import { VideoPicker } from '../components/VideoPicker'
+import { ConnectPanel, useConnection } from '../components/ConnectPanel'
 import { SafetyClipDialog } from '../components/SafetyClip'
 import { Running } from './LiveRunning'
 import { SessionReport } from '../components/SessionReport'
@@ -80,12 +81,17 @@ function LiveFor({ kind }: { kind: DeviceKind }) {
   // Solange diese Seite offen ist, soll die Bridge verbunden bleiben. Sonst trennt sie
   // nach 1 min Leerlauf, damit Laufband und PM5 einschlafen können.
   const keepAwake = dev.phase !== 'finished'
+  // Auch sofort wecken, wenn die Bridge erst nach dem Öffnen auftaucht oder gerade ruht.
+  const bridgeKey = useDevices((s) => {
+    const b = bridgeFor(kind, s.bridges)
+    return b && `${b.bridge}:${b.state === 'standby'}`
+  })
   useEffect(() => {
-    if (!keepAwake) return
+    if (!keepAwake || !bridgeKey) return
     wakeBridge(kind)
     const t = setInterval(() => wakeBridge(kind), 30_000)
     return () => clearInterval(t)
-  }, [keepAwake, kind])
+  }, [keepAwake, kind, bridgeKey])
   useEffect(() => {
     useFeatures.getState().load()
   }, [])
@@ -139,58 +145,6 @@ function TopBar({ kind, workout }: { kind: DeviceKind; workout: Workout }) {
 }
 
 // ───────────────────────────── Vor dem Start ─────────────────────────────
-
-/** Gerät verbunden? Eine Zeile, bei Bedarf mit „Neu suchen“. */
-function DeviceState({ kind, bridge, ready }: { kind: DeviceKind; bridge: BridgeView | null; ready: boolean }) {
-  const [busy, setBusy] = useState(false)
-  const device = kind === 'pm5' ? 'PM5' : 'Laufband'
-  const act = (action: 'rediscover' | 'resume') => {
-    if (!bridge) return
-    setBusy(true)
-    bridgeAction(bridge.bridge, action).finally(() => setBusy(false))
-  }
-  let dot = 'bg-slate-500'
-  let text: ReactNode = `Keine Bridge – ${device} wird simuliert`
-  let button: ReactNode = null
-  if (ready && bridge) {
-    dot = 'bg-emerald-400'
-    const hr = bridge.hr
-    text = (
-      <>
-        <b className="text-white">{bridge.device?.name || device}</b> verbunden
-        {bridge.simulated ? ' (simuliert)' : ''}
-        {hr && hr.state !== 'off' && <> · Puls {hr.state === 'connected' ? hr.name : 'wird gesucht'}</>}
-        {kind === 'myrun' && !bridge.simulated && <span className="text-slate-500"> · Start am Laufband startet sofort</span>}
-      </>
-    )
-  } else if (bridge) {
-    dot = 'animate-pulse bg-amber-400'
-    text =
-      bridge.state === 'paused'
-        ? `Bridge pausiert – ${device} wird simuliert`
-        : bridge.state === 'standby'
-          ? `${kind === 'pm5' ? 'PM5' : 'Laufband'} ruht – wird gleich verbunden`
-          : kind === 'pm5'
-            ? 'Suche PM5 – Taste drücken'
-            : 'Suche Laufband – einschalten'
-    button = (
-      <button
-        disabled={busy}
-        onClick={() => act(bridge.state === 'paused' ? 'resume' : 'rediscover')}
-        className="shrink-0 rounded-lg border border-line px-2.5 py-1 text-xs font-semibold text-slate-200 disabled:opacity-50"
-      >
-        {bridge.state === 'paused' ? 'Fortsetzen' : 'Neu suchen'}
-      </button>
-    )
-  }
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-line bg-panel/60 px-3 py-2 text-sm text-slate-300">
-      <span className={clsx('h-2.5 w-2.5 shrink-0 rounded-full', dot)} />
-      <div className="min-w-0 flex-1">{text}</div>
-      {button}
-    </div>
-  )
-}
 
 function Stepper({ value, onMinus, onPlus, sub }: { value: ReactNode; onMinus: () => void; onPlus: () => void; sub?: ReactNode }) {
   const key = 'flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white active:bg-white/25'
@@ -293,35 +247,32 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
   const phone = useIsPhone()
   const goal = usePrefs((s) => s.freeGoals[kind])
   const setGoal = usePrefs((s) => s.setFreeGoal)
-  const bridge = useDevices((s) => bridgeFor(kind, s.bridges))
+  const [params] = useSearchParams()
+  const demo = params.get('demo') === '1' // Simulation nur auf ausdrücklichen Wunsch
+  const { stage, bridge } = useConnection(kind)
   const reading = useDevices((s) => s.live[kind])
   const profile = useProfile((s) => s.profile)
   const navigate = useNavigate()
-  const [, setNow] = useState(0)
-  const [clipOk, setClipOk] = useState(kind !== 'myrun')
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 2000) // Frische der Werte neu prüfen
-    return () => clearInterval(t)
-  }, [])
-  const ready = !!bridge && bridge.state === 'connected' && !!reading && Date.now() - reading.received < 4000
-  const locked = ready && !bridge?.control
+  const [clipOk, setClipOk] = useState(kind !== 'myrun' || demo)
+  const ready = stage === 'ready'
   const workout = base.freeSetup ? freeWorkout(kind, goal ?? FREE_DEFAULTS[kind]) : base
   const theme = THEME[kind]
+  const canStart = demo || ready
   const begin = (fromBelt = false) => {
     if (!fromBelt) unlockAudio()
-    start(kind, workout, { control: controlFor(workout, !locked), countdown: fromBelt ? false : undefined })
+    start(kind, workout, { control: controlFor(workout, demo || !!bridge?.control), countdown: fromBelt ? false : undefined, demo })
   }
 
   // Start am Laufband (grün → rot) startet die Einheit ohne Countdown. Nur auf einen Wechsel
   // reagieren, den wir gesehen haben – nicht auf ein Band, das beim Öffnen der Seite schon läuft.
   const beltState = kind === 'myrun' ? reading?.belt_state : undefined
-  const lastBelt = useRef(beltState)
+  const lastBelt = useRef<typeof beltState>(undefined)
   useEffect(() => {
-    if (!beltState) return // gerade neu verbunden (MyRun trennt beim Start kurz): letzten Stand behalten
+    if (!beltState || !ready || demo) return // gerade neu verbunden (MyRun trennt beim Start kurz): letzten Stand behalten
     const prev = lastBelt.current
     lastBelt.current = beltState
-    if (beltState === 'running' && prev && prev !== 'running' && ready && clipOk) begin(true)
-  }, [beltState]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (beltState === 'running' && prev && prev !== 'running' && clipOk) begin(true)
+  }, [beltState, ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dist = workout.goalDistance_m ?? plannedDistance(workout, workoutDuration(workout))
   return (
@@ -359,19 +310,32 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
         </div>
       )}
 
-      <DeviceState kind={kind} bridge={bridge} ready={ready} />
+      {demo ? (
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-center text-sm text-amber-200">
+          Demo ohne Gerät – alle Werte sind simuliert
+        </div>
+      ) : (
+        <ConnectPanel kind={kind} stage={stage} bridge={bridge} />
+      )}
 
       {!phone && <VideoPicker kind={kind} />}
 
       <button
         onClick={() => begin()}
+        disabled={!canStart}
         className={clsx(
-          'flex w-full items-center justify-center gap-3 rounded-2xl py-5 text-xl font-bold shadow-lg transition active:scale-[0.99]',
-          theme.button,
+          'flex w-full items-center justify-center gap-3 rounded-2xl py-5 text-xl font-bold transition',
+          canStart ? clsx('shadow-lg active:scale-[0.99]', theme.button) : 'cursor-not-allowed border border-line bg-panel-2 text-slate-500',
         )}
-        style={{ boxShadow: `0 10px 40px -10px ${theme.hex}` }}
+        style={canStart ? { boxShadow: `0 10px 40px -10px ${theme.hex}` } : undefined}
       >
-        <Play className="h-6 w-6 fill-current" /> {workout.assessment ? 'Test starten' : 'Los geht’s'}
+        {canStart ? (
+          <>
+            <Play className="h-6 w-6 fill-current" /> {workout.assessment ? 'Test starten' : 'Los geht’s'}
+          </>
+        ) : (
+          'Start, sobald verbunden'
+        )}
       </button>
       {!workout.planSessionId && !workout.assessment && (
         <div className="text-center">
@@ -445,7 +409,6 @@ function Countdown({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) {
   )
 }
 
-/** Woher die Daten kommen: Bridge mit Gerät, Bridge sucht noch, oder Simulation. */
 // ───────────────────────────── Nach dem Training ─────────────────────────────
 
 function Confetti() {
@@ -588,7 +551,6 @@ function AssessmentResult({ kind, dev }: { kind: DeviceKind; dev: DeviceLive }) 
 }
 
 function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; dev: DeviceLive }) {
-  const start = useLive((s) => s.start)
   const reset = useLive((s) => s.reset)
   const navigate = useNavigate()
   const s = dev.summary
@@ -692,8 +654,8 @@ function Finished({ kind, workout, dev }: { kind: DeviceKind; workout: Workout; 
         {!workout.planSessionId && (
           <button
             onClick={() => {
-              unlockAudio()
-              start(kind, workout, { control: controlFor(workout) })
+              reset(kind) // zurück zur Startseite der Einheit: dort wird die Verbindung geprüft
+              window.scrollTo(0, 0)
             }}
             className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-panel-2 py-3.5 font-semibold text-white"
           >

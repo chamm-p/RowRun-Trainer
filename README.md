@@ -20,8 +20,8 @@ Geprüft wird, ob alle drei Bluetooth-Wege funktionieren: PM5, MyRun und Puls (G
 ## Web-App starten
 
 Stack `rowrun-trainer`: PostgreSQL, Backend (FastAPI) und Frontend (Vite).
-Live-Daten von PM5 und MyRun werden noch im Browser simuliert, bis die Bridges laufen
-(Zeitraffer über den Knopf „Simulation 1×“ oben rechts in der Live-Ansicht).
+Ein Training startet erst, wenn das Gerät über seine Bridge verbunden ist. Zum Ausprobieren ohne Gerät:
+Einstellungen → Geräte → „Demo ohne Gerät“ (Zeitraffer über den Knopf „Simulation 1×“ oben rechts in der Live-Ansicht).
 
 ```bash
 docker compose up -d --build

@@ -82,10 +82,6 @@ export default function Layout() {
           ))}
         </nav>
         <div className="mt-auto space-y-3">
-          <div className="rounded-xl border border-line bg-panel-2 p-3 text-xs leading-relaxed text-slate-400">
-            <span className="font-semibold text-slate-300">Demo-Modus.</span> Live-Daten sind simuliert, bis die
-            Bridges laufen.
-          </div>
           {user && (
             <div className="flex items-center gap-3 rounded-xl border border-line bg-panel-2 p-2.5">
               <Avatar name={name} />

@@ -26,7 +26,7 @@ from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -82,6 +82,7 @@ class Bridge:
             self.device_info = {"name": f"{label} (simuliert)", "address": "sim", "rssi": None}
         else:
             self.device_info = {"name": found.name, "address": found.address, "rssi": found.rssi}
+            self.discovery.remember(found)
         self.state = "connected"
         log.info("Gerät verbunden: %s", self.device_info)
         self.status_changed()
@@ -100,6 +101,7 @@ class Bridge:
             "simulated": self.cfg.simulate,
             "state": self.state if online else "offline",
             "device": self.device_info if self.connected else None,
+            "known": None if self.cfg.simulate else self.discovery.known,
             "control": self.can_control and self.connected,
             "max_speed_kmh": self.cfg.max_speed_kmh if self.cfg.device == "myrun" else None,
             "hr": {"state": self.hr.state, "name": self.hr.name},
@@ -233,6 +235,7 @@ class Bridge:
             elif kind == "rediscover":
                 self._wake.set()
                 self.discovery.forget()
+                self.status_changed()
                 await self.driver.disconnect()
             elif kind == "pause":
                 self.paused = True

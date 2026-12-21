@@ -1,4 +1,4 @@
-// Simulierte Gerätedaten, solange keine Bridge verbunden ist.
+// Simulierte Gerätedaten für die Demo (?demo=1). Ein normales Training nutzt sie nie.
 // Erzeugt plausible Werte für PM5 (Pace, Watt, Schlagzahl) und MyRun (Geschwindigkeit, Steigung)
 // inklusive Puls, der der Belastung verzögert folgt.
 

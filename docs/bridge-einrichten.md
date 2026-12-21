@@ -112,7 +112,7 @@ git -C ~/rowrun pull
 | „MQTT getrennt“ mit 400/502 oder „Handshake“ | Im Proxy-Host ist Websockets Support aus, oder der Stack läuft nicht |
 | „certificate verify failed“ | Zertifikat der Domain ungültig oder Uhrzeit des Pi falsch (`timedatectl`) |
 | „Not authorized“ | Passwort falsch oder in der App neu erzeugt: in `config.yaml` eintragen, `sudo systemctl restart zulu-bridge` |
-| Bridge sucht dauerhaft | Gerät aus oder mit anderer App verbunden; in der App **Neu suchen** |
+| Bridge sucht dauerhaft | Gerät aus oder mit anderer App verbunden; bei Gerätetausch vor dem Start auf **Anderes Gerät** tippen (oder Einstellungen → Geräte → **Neu suchen**) |
 | Puls fehlt | Übertragung an der Uhr läuft nicht oder Sensor ist schon mit einem anderen Empfänger verbunden |
 
 ## Test am Mac ohne Pi

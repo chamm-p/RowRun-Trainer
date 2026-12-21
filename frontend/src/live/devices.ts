@@ -13,6 +13,7 @@ export interface BridgeView {
   state: 'offline' | 'searching' | 'connected' | 'paused' | 'standby' // standby: im Leerlauf getrennt, damit das Gerät einschläft
   simulated: boolean
   device: { name: string; address: string; rssi: number | null } | null
+  known?: { name: string; address: string } | null // gemerktes Gerät der Bridge; fehlt bei Bridges vor 0.4.0
   control: boolean
   max_speed_kmh: number | null
   hr: { state: 'off' | 'searching' | 'connected'; name: string | null } | null
@@ -61,11 +62,10 @@ export function bridgeFor(kind: DeviceKind, bridges = useDevices.getState().brid
 }
 
 /** Echte Daten verfügbar: Bridge online, Gerät verbunden, Werte frisch. */
-export function deviceReady(kind: DeviceKind): boolean {
-  const s = useDevices.getState()
+export function deviceReady(kind: DeviceKind, s = useDevices.getState()): boolean {
   const b = bridgeFor(kind, s.bridges)
   const r = s.live[kind]
-  return !!b && b.state === 'connected' && !!r && Date.now() - r.received < STALE_MS
+  return s.socket === 'open' && s.broker && !!b && b.state === 'connected' && !!r && Date.now() - r.received < STALE_MS
 }
 
 export function freshReading(kind: DeviceKind): Reading | null {
@@ -116,6 +116,14 @@ function open() {
     })
   }
 }
+
+// iPad/iPhone aus dem Ruhezustand geholt: nicht erst die Wartezeit abwarten, sofort neu verbinden.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !wanted || ws) return
+  if (retry) clearTimeout(retry)
+  retry = null
+  open()
+})
 
 /** Beim Anmelden starten, beim Abmelden beenden. */
 export function connectDevices(on: boolean) {
