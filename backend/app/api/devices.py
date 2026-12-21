@@ -129,7 +129,7 @@ async def device_session(kind: Kind, req: SessionState, user: User = Depends(cur
 
 
 @router.post("/bridges/{name}/{action}")
-async def bridge_action(name: str, action: Literal["rediscover", "pause", "resume", "wake"], _: User = Depends(current_user)):
+async def bridge_action(name: str, action: Literal["rediscover", "reconnect", "pause", "resume", "wake"], _: User = Depends(current_user)):
     if name not in hub.bridges:
         raise HTTPException(404, "Bridge unbekannt")
     ack = await hub.command(name, {"type": action})

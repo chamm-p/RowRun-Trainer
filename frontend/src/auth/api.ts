@@ -18,12 +18,14 @@ function send(path: string, init: RequestInit, token?: string | null): Promise<R
 
 let refreshing: Promise<boolean> | null = null
 
+/** false: Anmeldung wirklich abgelaufen. Ist nur der Server weg, wirft es – dann bleibt man angemeldet. */
 async function refresh(): Promise<boolean> {
   const rt = useAuth.getState().refreshToken
   if (!rt) return false
   refreshing ??= (async () => {
     const res = await send('/api/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: rt }) })
-    if (!res.ok) return false
+    if (res.status === 401) return false
+    if (!res.ok) throw new ApiError(res.status, 'Der Server ist gerade nicht erreichbar.')
     useAuth.getState().setAuth((await res.json()) as TokenResponse)
     return true
   })()
@@ -34,6 +36,9 @@ async function refresh(): Promise<boolean> {
   }
 }
 
+// Hier heißt 401 „Zugangsdaten falsch“, nicht „Token abgelaufen“.
+const NO_REFRESH = ['/api/auth/login', '/api/auth/refresh', '/api/auth/oidc/']
+
 /** JSON-API-Aufruf mit Anmelde-Token; erneuert das Token einmal automatisch bei 401. */
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   const init: RequestInit = {
@@ -41,7 +46,7 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
   }
   let res = await send(path, init, useAuth.getState().accessToken)
-  if (res.status === 401 && !path.startsWith('/api/auth/') && useAuth.getState().refreshToken) {
+  if (res.status === 401 && !NO_REFRESH.some((p) => path.startsWith(p)) && useAuth.getState().refreshToken) {
     if (await refresh()) res = await send(path, init, useAuth.getState().accessToken)
     else useAuth.getState().logout()
   }

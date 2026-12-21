@@ -102,7 +102,7 @@ git -C ~/rowrun pull
 ~/rowrun/bridge/install.sh pm5 https://rowrun.example.org
 ```
 
-(In `config.yaml` wird nur der Server ersetzt, das Passwort bleibt.)
+(In `config.yaml` wird nur der Server ersetzt, das Passwort bleibt. Am Ende prüft das Skript die Verbindung zum Server.)
 
 ## Probleme
 
@@ -111,7 +111,7 @@ git -C ~/rowrun pull
 | Protokoll: „MQTT getrennt: … Connection refused“ | Server nicht erreichbar oder falsch in `~/.zulu-bridge/config.yaml`; bei direkter Verbindung Firewall (1883) |
 | „MQTT getrennt“ mit 400/502 oder „Handshake“ | Im Proxy-Host ist Websockets Support aus, oder der Stack läuft nicht |
 | „certificate verify failed“ | Zertifikat der Domain ungültig oder Uhrzeit des Pi falsch (`timedatectl`) |
-| „Not authorized“ | Passwort falsch oder in der App neu erzeugt: in `config.yaml` eintragen, `sudo systemctl restart zulu-bridge` |
+| „Not authorized“ | Passwort falsch oder in der App neu erzeugt: `install.sh` mit `--password` am Ende noch einmal ausführen und das Passwort aus der App eingeben |
 | Bridge sucht dauerhaft | Gerät aus oder mit anderer App verbunden; bei Gerätetausch vor dem Start auf **Anderes Gerät** tippen (oder Einstellungen → Geräte → **Neu suchen**) |
 | Puls fehlt | Übertragung an der Uhr läuft nicht oder Sensor ist schon mit einem anderen Empfänger verbunden |
 

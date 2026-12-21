@@ -26,7 +26,7 @@ from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -236,6 +236,10 @@ class Bridge:
                 self._wake.set()
                 self.discovery.forget()
                 self.status_changed()
+                await self.driver.disconnect()
+            elif kind == "reconnect":  # Verbindung neu aufbauen, das gemerkte Gerät bleibt
+                self.touch()
+                self._wake.set()
                 await self.driver.disconnect()
             elif kind == "pause":
                 self.paused = True

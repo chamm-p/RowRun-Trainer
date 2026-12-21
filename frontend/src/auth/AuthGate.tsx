@@ -5,7 +5,7 @@ import { connectDevices } from '../live/devices'
 import { useHistory } from '../store/history'
 import { usePlan } from '../store/plan'
 import { useProfile } from '../store/profile'
-import { api } from './api'
+import { api, ApiError } from './api'
 import { useAuth, useSetup, type User } from './store'
 
 /** Lädt den Einrichtungsstatus und leitet zur Ersteinrichtung, solange es noch kein Konto gibt. */
@@ -49,10 +49,13 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (verified || !token) return
-    // Bei 401 erneuert api() das Token oder meldet ab (z. B. Konto gelöscht, Datenbank neu).
+    // Bei 401 erneuert api() das Token oder meldet ab, wenn die Anmeldung wirklich abgelaufen ist.
+    // Andere Fehler (Server startet neu, WLAN kurz weg) beenden die Anmeldung nicht.
     api<User>('/api/auth/me')
       .then((user) => useAuth.setState({ user }))
-      .catch(() => useAuth.getState().logout())
+      .catch((e) => {
+        if (e instanceof ApiError && e.status === 401) useAuth.getState().logout()
+      })
       .finally(() => {
         verified = true
         setChecking(false)

@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowRight, Loader2, Minus, Play, Plus, RotateCcw, Settings2, Trophy, X } from 'lucide-react'
+import { ArrowRight, ChevronDown, Loader2, Minus, Play, Plus, RotateCcw, Settings2, Trophy, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../auth/api'
@@ -10,6 +10,7 @@ import {
   ASSESSMENTS,
   DEFAULT_WORKOUT,
   FREE_DEFAULTS,
+  WORKOUTS,
   damperFor,
   freeWorkout,
   plannedDistance,
@@ -41,7 +42,7 @@ export default function Live() {
   const { kind: path } = useParams()
   const kind = kindFromPath(path)
   if (!kind) return <Navigate to="/" replace />
-  return <LiveFor kind={kind} />
+  return <LiveFor key={kind} kind={kind} />
 }
 
 /** Welche Einheit soll gestartet werden? Plan-Einheit (ps + part), Test (assess) oder feste Einheit (workout). */
@@ -242,6 +243,63 @@ function FreeSetup({ kind, goal, onChange }: { kind: DeviceKind; goal: FreeGoal;
   )
 }
 
+/** Direkt zum anderen Gerät, ohne Umweg über die Übersicht. Bei Plan-Einheiten gibt der Plan das Gerät vor. */
+function DeviceSwitch({ kind, query }: { kind: DeviceKind; query: (k: DeviceKind) => string }) {
+  return (
+    <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-panel-2 p-1">
+      {(['pm5', 'myrun'] as const).map((k) => (
+        <Link
+          key={k}
+          replace
+          to={`/live/${THEME[k].path}?${query(k)}`}
+          aria-current={k === kind ? 'page' : undefined}
+          className={clsx('rounded-lg py-2.5 text-center text-sm font-semibold', k === kind ? clsx(THEME[k].bg, 'text-ink') : 'text-slate-300')}
+        >
+          {THEME[k].label}
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+/** Andere Einheit für dasselbe Gerät, aufklappbar. */
+function WorkoutPicker({ kind, current, query }: { kind: DeviceKind; current: string; query: (id: string) => string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="mx-auto flex items-center gap-1 px-3 py-1.5 text-sm text-slate-400 hover:text-white"
+      >
+        Andere Einheit <ChevronDown className={clsx('h-4 w-4 transition', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {WORKOUTS.filter((w) => w.kind === kind).map((w) => (
+            <Link
+              key={w.id}
+              replace
+              to={`/live/${THEME[kind].path}?${query(w.id)}`}
+              onClick={() => {
+                setOpen(false)
+                window.scrollTo(0, 0)
+              }}
+              className={clsx(
+                'flex items-center gap-2 rounded-xl border bg-panel/80 px-3 py-2.5',
+                w.id === current ? THEME[kind].border : 'border-line hover:bg-panel-2',
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate font-semibold text-white">{w.title}</span>
+              <Chip className={INTENSITY_STYLE[w.intensity]}>{w.intensity}</Chip>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout }) {
   const start = useLive((s) => s.start)
   const phone = useIsPhone()
@@ -277,6 +335,12 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
   const dist = workout.goalDistance_m ?? plannedDistance(workout, workoutDuration(workout))
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mt-4 space-y-3">
+      {!workout.planSessionId && (
+        <DeviceSwitch
+          kind={kind}
+          query={(k) => `${workout.assessment ? 'assess=1' : `workout=${DEFAULT_WORKOUT[k]}`}${demo ? '&demo=1' : ''}`}
+        />
+      )}
       <div className="flex items-center gap-3">
         <KindBadge kind={kind} size="lg" />
         <div className="min-w-0">
@@ -338,11 +402,7 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
         )}
       </button>
       {!workout.planSessionId && !workout.assessment && (
-        <div className="text-center">
-          <Link to="/train" className="text-sm text-slate-400 hover:text-white">
-            Andere Einheit
-          </Link>
-        </div>
+        <WorkoutPicker kind={kind} current={workout.id} query={(id) => `workout=${id}${demo ? '&demo=1' : ''}`} />
       )}
 
       {!clipOk && <SafetyClipDialog onConfirm={() => setClipOk(true)} onCancel={() => navigate('/train')} />}

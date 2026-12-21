@@ -76,6 +76,8 @@ export function freshReading(kind: DeviceKind): Reading | null {
 let ws: WebSocket | null = null
 let retry: ReturnType<typeof setTimeout> | null = null
 let wanted = false
+let lastMessage = 0
+const SILENT_MS = 25_000 // der Server meldet sich alle 10 s; bleibt er länger still, ist die Verbindung tot
 
 function open() {
   const token = useAuth.getState().accessToken
@@ -83,6 +85,7 @@ function open() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const sock = new WebSocket(`${proto}://${location.host}/api/ws`)
   ws = sock
+  lastMessage = Date.now()
   useDevices.setState({ socket: 'connecting' })
   sock.onopen = () => {
     // Anmeldung als erste Nachricht (nicht in der URL, damit das Token in keinem Protokoll steht)
@@ -90,6 +93,7 @@ function open() {
     useDevices.setState({ socket: 'open' })
   }
   sock.onmessage = (ev) => {
+    lastMessage = Date.now()
     let msg: { type: string; [k: string]: unknown }
     try {
       msg = JSON.parse(ev.data)
@@ -117,12 +121,28 @@ function open() {
   }
 }
 
-// iPad/iPhone aus dem Ruhezustand geholt: nicht erst die Wartezeit abwarten, sofort neu verbinden.
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !wanted || ws) return
+/** Verbindung zum Server sofort neu aufbauen, auch wenn die alte noch offen scheint. */
+export function reconnectSocket() {
+  if (!wanted) return
   if (retry) clearTimeout(retry)
   retry = null
+  if (ws) {
+    ws.onopen = ws.onmessage = ws.onclose = null // eine tote Verbindung meldet ihr Ende oft erst nach Minuten
+    ws.close()
+    ws = null
+  }
+  useDevices.setState({ socket: 'closed' })
   open()
+}
+
+const silent = () => Date.now() - lastMessage > SILENT_MS
+setInterval(() => {
+  if (ws && silent()) reconnectSocket()
+}, 5000)
+
+// iPad/iPhone aus dem Ruhezustand geholt: nicht erst die Wartezeit abwarten, sofort neu verbinden.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (!ws || silent())) reconnectSocket()
 })
 
 /** Beim Anmelden starten, beim Abmelden beenden. */
@@ -144,8 +164,20 @@ export function setDeviceSession(kind: DeviceKind, active: boolean) {
   return api(`/api/devices/${kind}/session`, { body: { active } }).catch(() => {})
 }
 
-export function bridgeAction(bridge: string, action: 'rediscover' | 'pause' | 'resume' | 'wake') {
+export function bridgeAction(bridge: string, action: 'rediscover' | 'reconnect' | 'pause' | 'resume' | 'wake') {
   return api(`/api/bridges/${encodeURIComponent(bridge)}/${action}`, { method: 'POST' })
+}
+
+/** „Erneut verbinden“: Server-Verbindung frisch aufbauen und die Bridge neu ansetzen. */
+export async function retryConnection(kind: DeviceKind) {
+  const b = bridgeFor(kind)
+  if (useDevices.getState().socket !== 'open' || !b) {
+    await api('/api/auth/me').catch(() => {}) // erneuert bei Bedarf das Token für die Anmeldung am Socket
+    reconnectSocket()
+    return
+  }
+  // Bridges vor 0.5.0 kennen „reconnect“ nicht
+  await bridgeAction(b.bridge, 'reconnect').catch(() => bridgeAction(b.bridge, 'wake'))
 }
 
 /** App ist auf der Trainingsseite: Bridge soll verbunden bleiben bzw. die Ruhephase beenden. */

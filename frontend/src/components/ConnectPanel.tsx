@@ -3,9 +3,9 @@
 
 import clsx from 'clsx'
 import { motion } from 'framer-motion'
-import { Bluetooth, Check, Loader2, Server, TriangleAlert, Wifi } from 'lucide-react'
+import { Bluetooth, Check, Loader2, RotateCw, Server, TriangleAlert, Wifi } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { bridgeAction, bridgeFor, deviceReady, useDevices, type BridgeView } from '../live/devices'
+import { bridgeAction, bridgeFor, deviceReady, retryConnection, useDevices, type BridgeView } from '../live/devices'
 import type { DeviceKind } from '../live/types'
 
 const DEVICE = { pm5: 'PM5', myrun: 'Laufband' } as const
@@ -66,6 +66,7 @@ function Line({ on }: { on: boolean }) {
 
 export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage: Stage; bridge: BridgeView | null }) {
   const [waited, setWaited] = useState(0)
+  const [attempt, setAttempt] = useState(0)
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -77,7 +78,7 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
     setWaited(0)
     const t = setInterval(() => setWaited((s) => s + 1), 1000)
     return () => clearInterval(t)
-  }, [stage, known?.address])
+  }, [stage, known?.address, attempt])
 
   const act = (action: 'rediscover' | 'resume') => {
     if (!bridge) return
@@ -89,8 +90,19 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
       .finally(() => setBusy(false))
   }
 
-  const failed = stage === 'paused' || ((stage === 'server' || stage === 'bridge') && waited >= GRACE_S)
+  const retry = () => {
+    setError(null)
+    setBusy(true)
+    retryConnection(kind)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => {
+        setBusy(false)
+        setAttempt((n) => n + 1) // Anzeige zurück auf „verbindet“
+      })
+  }
+
   const slow = stage === 'device' && waited >= SLOW_S
+  const failed = stage === 'paused' || slow || ((stage === 'server' || stage === 'bridge') && waited >= GRACE_S)
   const on = kind === 'pm5' ? 'PM5 mit einer Taste einschalten' : 'Laufband einschalten'
 
   let title = ''
@@ -116,7 +128,9 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
     title = 'Bridge ist pausiert'
     hint = `${device} ist für andere Apps freigegeben.`
   } else {
-    title = bridge?.state === 'connected' ? 'Warte auf Messwerte …' : name ? `Verbinde mit ${name} …` : `Suche ${device} …`
+    title = slow
+      ? `${name ?? device} nicht gefunden`
+      : bridge?.state === 'connected' ? 'Warte auf Messwerte …' : name ? `Verbinde mit ${name} …` : `Suche ${device} …`
     hint = slow
       ? `${on}. Ist es noch mit einer anderen App oder einem anderen Tablet verbunden?${name ? ' Falls es ein neues Gerät ist: „Anderes Gerät“.' : ''}`
       : on
@@ -145,7 +159,7 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
           }
         />
         <Line on={stage === 'device' || stage === 'ready'} />
-        <Node icon={Bluetooth} label={device} state={stage === 'ready' ? 'done' : stage === 'device' ? 'busy' : 'todo'} />
+        <Node icon={Bluetooth} label={device} state={stage === 'ready' ? 'done' : slow ? 'error' : stage === 'device' ? 'busy' : 'todo'} />
       </div>
 
       <motion.div key={title} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="mt-3 text-center">
@@ -153,10 +167,22 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
           {failed && <TriangleAlert className="h-5 w-5 shrink-0 text-rose-300" />}
           {title}
         </div>
-        {hint && <div className={clsx('mt-0.5 text-sm', slow ? 'text-amber-200' : 'text-slate-400')}>{hint}</div>}
+        {hint && <div className={clsx('mt-0.5 text-sm', failed ? 'text-rose-100/80' : 'text-slate-400')}>{hint}</div>}
       </motion.div>
 
       {error && <div className="mt-2 text-center text-sm text-rose-300">{error}</div>}
+
+      {failed && stage !== 'paused' && (
+        <div className="mt-3 text-center">
+          <button
+            disabled={busy}
+            onClick={retry}
+            className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-semibold text-ink active:scale-[0.98] disabled:opacity-60"
+          >
+            <RotateCw className={clsx('h-4 w-4', busy && 'animate-spin')} /> Erneut verbinden
+          </button>
+        </div>
+      )}
 
       {stage === 'paused' && (
         <div className="mt-3 text-center">
