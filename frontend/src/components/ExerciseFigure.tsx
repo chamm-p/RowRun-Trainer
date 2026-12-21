@@ -88,7 +88,14 @@ function Body({ pose, knee, elbow, focus }: { pose: Pose; knee: 1 | -1; elbow: 1
   )
 }
 
-/** Bewegt sich zwischen Start- und Endposition, mit kurzem Halt an beiden Enden (Dehnen: lang am Ende). */
+/** Lage im Bewegungsablauf (0 = Start, 1 = Ende) zur Zeit ms: kurzer Halt am Start, Halt am Ende (Dehnen: lang). */
+export function cyclePos(ms: number, durationMs: number, hold: number): number {
+  const p = (((ms % durationMs) + durationMs) % durationMs) / durationMs
+  const move = (1 - 0.1 - hold) / 2
+  const raw = p < 0.1 ? 0 : p < 0.1 + move ? (p - 0.1) / move : p < 0.1 + move + hold ? 1 : 1 - (p - 0.1 - move - hold) / move
+  return 0.5 - Math.cos(Math.PI * raw) / 2
+}
+
 function useCycle(durationMs: number, hold: number, still: boolean) {
   const [t, setT] = useState(0)
   useEffect(() => {
@@ -96,10 +103,7 @@ function useCycle(durationMs: number, hold: number, still: boolean) {
     let raf = 0
     const begin = performance.now()
     const tick = (now: number) => {
-      const p = ((now - begin) % durationMs) / durationMs
-      const move = (1 - 0.1 - hold) / 2
-      const raw = p < 0.1 ? 0 : p < 0.1 + move ? (p - 0.1) / move : p < 0.1 + move + hold ? 1 : 1 - (p - 0.1 - move - hold) / move
-      setT(0.5 - Math.cos(Math.PI * raw) / 2)
+      setT(cyclePos(now - begin, durationMs, hold))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -110,14 +114,15 @@ function useCycle(durationMs: number, hold: number, still: boolean) {
 
 /**
  * Gezeichnete Figur zu einer Übung. Orange markiert, wo man es spürt.
- * Mit ``at`` steht sie still (0 = Start, 1 = Ende), sonst bewegt sie sich.
+ * Mit ``at`` steht sie still (0 = Start, 1 = Ende), mit ``clockMs`` folgt sie einem Takt von außen
+ * (eine Wiederholung = ein Ablauf), sonst bewegt sie sich von selbst.
  */
-export function ExerciseFigure({ id, at, className }: { id: ExerciseId; at?: number; className?: string }) {
+export function ExerciseFigure({ id, at, clockMs, className }: { id: ExerciseId; at?: number; clockMs?: number; className?: string }) {
   const ex = EXERCISES[id]
   const [calm] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const still = at != null || calm
+  const still = at != null || clockMs != null || calm
   const cycle = useCycle(ex.cycleMs, ex.hold, still)
-  const t = at ?? (calm ? 1 : cycle)
+  const t = at ?? (clockMs != null ? cyclePos(clockMs, ex.cycleMs, ex.hold) : calm ? 1 : cycle)
   return (
     <svg viewBox="0 0 220 170" className={className} role="img" aria-label={`${ex.name}: ${ex.cues.join(', ')}`}>
       <line x1="10" x2="210" y1={FLOOR + 3} y2={FLOOR + 3} stroke="#334155" strokeWidth="3" strokeLinecap="round" />

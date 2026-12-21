@@ -10,6 +10,15 @@ export default function Exercises() {
         <h1 className="text-3xl font-bold tracking-tight text-white md:text-4xl">Übungen</h1>
         <p className="mt-1 text-slate-400">Orange zeigt, wo du die Übung spürst.</p>
       </header>
+      <ExerciseCatalog />
+    </div>
+  )
+}
+
+/** Alle Übungen nach Gruppen (Seite „Übungen“ und Fenster im Plan-Assistenten). */
+export function ExerciseCatalog() {
+  return (
+    <div className="space-y-6">
       {(Object.keys(GROUP_LABEL) as ExerciseGroup[]).map((group) => (
         <section key={group}>
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">{GROUP_LABEL[group]}</h2>

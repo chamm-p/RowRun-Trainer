@@ -18,11 +18,13 @@ import {
   Target,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../auth/api'
 import { ExtrasLinks } from '../components/ExtrasLinks'
+import { ExerciseCatalog } from './Exercises'
 import { Card, Chip, KindBadge, SectionTitle } from '../components/ui'
 import type { DeviceKind } from '../live/types'
 import { predictTime, goalLabel } from '../lib/fitness'
@@ -103,9 +105,9 @@ function FitnessSection({ profile }: { profile: Profile | null }) {
           const lvl = kind === 'pm5' ? profile?.level_row : profile?.level_run
           const guess = lvl == null ? (kind === 'pm5' ? profile?.estimated_level_row : profile?.estimated_level_run) : null
           return (
-            <Card key={kind} className="flex items-center gap-4">
+            <Card key={kind} className="flex flex-wrap items-center gap-x-4 gap-y-3">
               <KindBadge kind={kind} size="lg" />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-[6rem] flex-1">
                 <div className="text-sm text-slate-400">{THEME[kind].label}</div>
                 {lvl != null ? (
                   <div className="flex items-baseline gap-1.5">
@@ -247,6 +249,7 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
   const [days, setDays] = useState(3)
   const [strength, setStrength] = useState(false)
   const [stretch, setStretch] = useState(true)
+  const [catalog, setCatalog] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -510,9 +513,10 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
               />
               <Toggle on={stretch} onChange={setStretch} title="Dehnen am Ende" text="Nach jeder Einheit ca. 4 min, passend zum Gerät." />
             </div>
-            <Link to="/exercises" className="mt-2 inline-block text-xs text-slate-400 underline hover:text-white">
+            <button onClick={() => setCatalog(true)} className="mt-2 text-xs text-slate-400 underline hover:text-white">
               Alle Übungen ansehen
-            </Link>
+            </button>
+            {catalog && <CatalogDialog onClose={() => setCatalog(false)} />}
           </WizardStep>
 
           <WizardStep n={4} title="Plan erstellen">
@@ -529,6 +533,35 @@ function PlanWizard({ profile }: { profile: Profile | null }) {
         </>
       )}
     </Card>
+  )
+}
+
+/** Übungen als Fenster über dem Assistenten: Die Eingaben bleiben erhalten. */
+function CatalogDialog({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = ''
+    }
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-ink/95 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Übungen">
+      <div className="flex items-center gap-3 border-b border-line px-4 py-3 md:px-8">
+        <div className="min-w-0 flex-1">
+          <div className="text-lg font-bold text-white">Übungen</div>
+          <div className="text-xs text-slate-400">Orange zeigt, wo du die Übung spürst.</div>
+        </div>
+        <button onClick={onClose} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-panel-2 px-4 py-2 font-semibold text-white">
+          <X className="h-4 w-4" /> Zurück zum Plan
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8">
+        <ExerciseCatalog />
+      </div>
+    </div>
   )
 }
 

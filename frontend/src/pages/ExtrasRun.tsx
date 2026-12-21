@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import { motion } from 'framer-motion'
 import { ArrowRight, Check, Loader2, Pause, Play, SkipForward, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../auth/api'
 import { ExerciseFigure } from '../components/ExerciseFigure'
@@ -10,41 +10,54 @@ import { beep, countdownBeep, finishFanfare, unlockAudio } from '../live/sound'
 import { EXTRA_LABEL, extrasLink, markExtraDone, type ExtraItem, type ExtraKind, type Extras } from '../store/extras'
 import type { PlanSession } from '../store/plan'
 
-/** Ein Schritt im geführten Ablauf: Übung (Wiederholungen oder Halten) oder Pause/Wechsel. */
+const READY_S = 5 // Countdown vor jeder Übung
+
+/**
+ * Ein Schritt im geführten Ablauf. Alles läuft auf Zeit:
+ * ready = 5-s-Countdown vor der Übung, reps = Wiederholungen im Takt der Figur, hold = Halten, rest = Pause.
+ */
 interface RunStep {
   item: ExtraItem
-  kind: 'reps' | 'hold' | 'rest'
-  seconds: number
+  kind: 'ready' | 'reps' | 'hold' | 'rest'
+  ms: number
+  repMs?: number
   side?: 'links' | 'rechts'
   round?: string
 }
 
 function buildSteps(kind: ExtraKind, after: Extras): RunStep[] {
   const out: RunStep[] = []
-  const push = (item: ExtraItem, round?: string) => {
+  const exercise = (item: ExtraItem, round?: string) => {
     const sides = item.sides ? (['links', 'rechts'] as const) : [undefined]
-    sides.forEach((side, i) => {
-      if (i > 0) out.push({ item, kind: 'rest', seconds: kind === 'stretch' ? 5 : 10, side, round })
-      out.push({ item, kind: item.hold_s ? 'hold' : 'reps', seconds: item.hold_s ?? 0, side, round })
-    })
+    for (const side of sides) {
+      out.push({ item, kind: 'ready', ms: READY_S * 1000, side, round })
+      if (item.reps) {
+        const repMs = EXERCISES[item.id].cycleMs
+        out.push({ item, kind: 'reps', ms: item.reps * repMs, repMs, side, round })
+      } else out.push({ item, kind: 'hold', ms: (item.hold_s ?? 30) * 1000, side, round })
+    }
   }
   if (kind === 'strength' && after.strength) {
     const b = after.strength
     for (let r = 0; r < b.rounds; r++) {
       b.items.forEach((item, i) => {
-        if (r > 0 || i > 0) out.push({ item, kind: 'rest', seconds: b.rest_s, round: `Runde ${r + 1}/${b.rounds}` })
-        push(item, `Runde ${r + 1}/${b.rounds}`)
+        const round = `Runde ${r + 1}/${b.rounds}`
+        // Pause, danach noch der Countdown: zusammen die geplante Pausenzeit
+        if (r > 0 || i > 0) out.push({ item, kind: 'rest', ms: Math.max(5, b.rest_s - READY_S) * 1000, round })
+        exercise(item, round)
       })
     }
   }
   if (kind === 'stretch' && after.stretch) {
     after.stretch.items.forEach((item, i) => {
-      if (i > 0) out.push({ item, kind: 'rest', seconds: 8 })
-      push(item)
+      if (i > 0) out.push({ item, kind: 'rest', ms: 5000 })
+      exercise(item)
     })
   }
   return out
 }
+
+const sideText = (side?: 'links' | 'rechts') => (side ? `${side === 'links' ? 'linke' : 'rechte'} Seite` : '')
 
 function useWakeLock() {
   useEffect(() => {
@@ -69,9 +82,9 @@ function Runner() {
   const [ps, setPs] = useState<PlanSession | null>(null)
   const [error, setError] = useState('')
   const [index, setIndex] = useState(-1) // −1 = Übersicht vor dem Start
-  const [left, setLeft] = useState(0)
+  const [elapsed, setElapsed] = useState(0) // ms im aktuellen Schritt
   const [paused, setPaused] = useState(false)
-  const tick = useRef<number | null>(null)
+  const [lastSec, setLastSec] = useState<number | null>(null) // zuletzt angezeigte Sekunde bzw. Wiederholung
   useWakeLock()
 
   useEffect(() => {
@@ -87,30 +100,46 @@ function Runner() {
 
   const go = (i: number) => {
     setIndex(i)
-    setLeft(steps[i]?.seconds ?? 0)
+    setElapsed(0)
+    setLastSec(null)
+    setPaused(false)
     if (i >= steps.length) {
       markExtraDone(psId, kind)
       finishFanfare()
-    } else if (steps[i].kind !== 'rest') beep(1100, 0.2)
+    } else if (steps[i].kind === 'reps' || steps[i].kind === 'hold') countdownBeep(0) // Start: langer hoher Ton
   }
 
-  // Zeit läuft für Halten und Pausen; Wiederholungen bestätigt man selbst
+  // Takt: alle 100 ms weiterzählen, in der Pause steht die Zeit
   useEffect(() => {
-    if (!step || step.kind === 'reps' || paused) return
-    tick.current = window.setInterval(() => {
-      setLeft((l) => {
-        const n = l - 1
-        if (n <= 3 && n > 0) countdownBeep(n)
-        return n
-      })
-    }, 1000)
-    return () => {
-      if (tick.current) clearInterval(tick.current)
-    }
+    if (!step || paused) return
+    let last = performance.now()
+    const id = window.setInterval(() => {
+      const now = performance.now()
+      const dt = now - last
+      last = now
+      setElapsed((e) => e + dt)
+    }, 100)
+    return () => clearInterval(id)
   }, [step, paused])
+
+  // Töne und Weiterschalten
   useEffect(() => {
-    if (step && step.kind !== 'reps' && left <= 0) go(index + 1)
-  }, [left]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!step) return
+    if (elapsed >= step.ms) return go(index + 1)
+    if (step.kind === 'reps' && step.repMs) {
+      const rep = Math.floor(elapsed / step.repMs)
+      if (rep !== lastSec) {
+        if (rep > 0) beep(880, 0.08, 0.2) // jede neue Wiederholung
+        setLastSec(rep)
+      }
+      return
+    }
+    const sec = Math.ceil((step.ms - elapsed) / 1000)
+    if (sec !== lastSec) {
+      if ((step.kind === 'ready' || step.kind === 'hold') && sec <= 3 && sec > 0) countdownBeep(sec)
+      setLastSec(sec)
+    }
+  }, [elapsed]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const title = EXTRA_LABEL[kind]
   if (error) return <Shell title={title}><p className="text-center text-slate-300">{error}</p></Shell>
@@ -118,13 +147,16 @@ function Runner() {
   if (!steps.length) return <Shell title={title}><p className="text-center text-slate-300">Für diese Einheit ist kein Block geplant.</p></Shell>
 
   if (index < 0) {
-    const items = (kind === 'strength' ? after!.strength!.items : after!.stretch!.items)
+    const items = kind === 'strength' ? after!.strength!.items : after!.stretch!.items
     return (
       <Shell title={title}>
         <p className="text-center text-slate-400">
           {kind === 'strength'
             ? `${after!.strength!.rounds} Runden, dazwischen ${after!.strength!.rest_s} s Pause · ca. ${after!.strength!.minutes} min`
             : `Jede Dehnung ruhig halten, nicht wippen · ca. ${after!.stretch!.minutes} min`}
+        </p>
+        <p className="mt-1 text-center text-sm text-slate-500">
+          Vor jeder Übung zählt die App 5 Sekunden herunter. Die Wiederholungen zählt sie im Takt der Figur.
         </p>
         <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
           {items.map((it) => (
@@ -175,51 +207,78 @@ function Runner() {
   }
 
   const ex = EXERCISES[step.item.id]
-  const rest = step.kind === 'rest'
-  const nextUp = rest ? step : steps.slice(index + 1).find((s) => s.kind !== 'rest')
+  const waiting = step.kind === 'ready' || step.kind === 'rest'
+  const secLeft = Math.max(0, Math.ceil((step.ms - elapsed) / 1000))
+  const repsLeft = step.repMs ? Math.max(0, (step.item.reps ?? 0) - Math.floor(elapsed / step.repMs)) : 0
+  const nextEx = steps.slice(index + 1).find((s) => s.kind === 'reps' || s.kind === 'hold')
+  const kicker =
+    step.kind === 'rest'
+      ? 'Pause'
+      : step.kind === 'ready'
+        ? 'Gleich geht’s los'
+        : [step.round ?? (kind === 'stretch' ? 'Dehnen' : ''), sideText(step.side)].filter(Boolean).join(' · ')
+  // In Pause und Countdown zeigt die Figur die Startposition der nächsten Übung
+  const shown = step.kind === 'rest' ? steps[index + 1] ?? step : step
+  const shownEx = EXERCISES[shown.item.id]
+
   return (
     <Shell title={title} progress={index / steps.length}>
       <div className="grid items-center gap-6 md:grid-cols-2">
-        <div className={clsx('rounded-3xl border border-line bg-panel/80 p-3', rest && 'opacity-60')}>
-          <ExerciseFigure id={step.item.id} className="w-full" />
+        <div className={clsx('rounded-3xl border border-line bg-panel/80 p-3', waiting && 'opacity-70')}>
+          <ExerciseFigure
+            key={index}
+            id={shown.item.id}
+            at={waiting ? 0 : undefined}
+            clockMs={step.kind === 'reps' ? elapsed : undefined}
+            className="w-full"
+          />
         </div>
         <div className="text-center md:text-left">
-          <div className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-            {rest ? 'Pause · gleich' : step.round ?? 'Dehnen'}
-            {step.side ? ` · ${step.side === 'links' ? 'linke' : 'rechte'} Seite` : ''}
-          </div>
-          <h2 className="mt-1 text-3xl font-bold text-white md:text-4xl">{ex.name}</h2>
-          <div className="mt-4 text-7xl font-bold tabular-nums text-white">
-            {step.kind === 'reps' ? `${step.item.reps} ×` : `${left} s`}
-          </div>
+          <div className="text-sm font-semibold uppercase tracking-wider text-slate-400">{kicker}</div>
+          <h2 className="mt-1 text-3xl font-bold text-white md:text-4xl">
+            {step.kind === 'rest' ? `Als Nächstes: ${shownEx.name}` : ex.name}
+          </h2>
+          {step.kind === 'ready' && (
+            <div className="mt-1 text-slate-400">
+              {dose(step.item, true)}
+              {step.side ? ` · ${sideText(step.side)}` : ''}
+            </div>
+          )}
+          <motion.div
+            key={`${index}-${step.kind === 'reps' ? repsLeft : secLeft}`}
+            initial={{ scale: step.kind === 'ready' ? 1.3 : 1.08, opacity: 0.4 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className={clsx('mt-4 font-bold tabular-nums', step.kind === 'ready' ? 'text-8xl text-row' : 'text-7xl text-white')}
+          >
+            {step.kind === 'reps' ? `${repsLeft} ×` : `${secLeft}${step.kind === 'ready' ? '' : ' s'}`}
+          </motion.div>
+          {step.kind === 'reps' && step.repMs && (
+            <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-white/10 md:mx-0 mx-auto">
+              <div className="h-full rounded-full bg-good" style={{ width: `${((elapsed % step.repMs) / step.repMs) * 100}%` }} />
+            </div>
+          )}
           <ul className="mt-4 space-y-1 text-left text-slate-300">
-            {ex.cues.map((c) => (
+            {shownEx.cues.map((c) => (
               <li key={c}>· {c}</li>
             ))}
           </ul>
-          {!rest && nextUp && nextUp !== step && (
+          {!waiting && nextEx && (
             <div className="mt-3 text-sm text-slate-500">
-              Danach: {nextUp.item.id === step.item.id && nextUp.side ? `${nextUp.side === 'links' ? 'linke' : 'rechte'} Seite` : EXERCISES[nextUp.item.id].name}
+              Danach: {nextEx.item.id === step.item.id && nextEx.side ? sideText(nextEx.side) : EXERCISES[nextEx.item.id].name}
             </div>
           )}
           <div className="mt-6 flex flex-wrap justify-center gap-3 md:justify-start">
-            {step.kind === 'reps' ? (
-              <button onClick={() => go(index + 1)} className="inline-flex items-center gap-2 rounded-2xl bg-good px-6 py-4 text-lg font-bold text-ink">
-                <Check className="h-5 w-5" /> Geschafft
-              </button>
-            ) : (
-              <button
-                onClick={() => setPaused(!paused)}
-                className="inline-flex items-center gap-2 rounded-2xl border border-line bg-panel-2 px-6 py-4 text-lg font-semibold text-white"
-              >
-                {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />} {paused ? 'Weiter' : 'Pause'}
-              </button>
-            )}
+            <button
+              onClick={() => setPaused(!paused)}
+              className="inline-flex items-center gap-2 rounded-2xl border border-line bg-panel-2 px-6 py-4 text-lg font-semibold text-white"
+            >
+              {paused ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />} {paused ? 'Weiter' : 'Pause'}
+            </button>
             <button
               onClick={() => go(index + 1)}
               className="inline-flex items-center gap-2 rounded-2xl border border-line px-5 py-4 text-slate-300"
             >
-              <SkipForward className="h-5 w-5" /> {rest ? 'Pause überspringen' : 'Überspringen'}
+              <SkipForward className="h-5 w-5" /> {waiting ? 'Sofort starten' : step.kind === 'reps' ? 'Fertig' : 'Überspringen'}
             </button>
           </div>
         </div>
@@ -228,8 +287,8 @@ function Runner() {
   )
 }
 
-function dose(it: ExtraItem): string {
-  const each = it.sides ? ' je Seite' : ''
+function dose(it: ExtraItem, single = false): string {
+  const each = it.sides && !single ? ' je Seite' : ''
   return it.reps ? `${it.reps} Wiederholungen${each}` : `${it.hold_s} s halten${each}`
 }
 
