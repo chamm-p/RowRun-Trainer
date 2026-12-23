@@ -25,7 +25,7 @@ from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -49,6 +49,7 @@ class Bridge:
         self.reading: dict[str, Any] = {}
         self.reading_ts = 0.0
         self.connected = False
+        self.connected_at = 0.0  # seit wann (time.monotonic)
         self.can_control = False
         self.device_info: dict[str, Any] | None = None
         self.state = "searching"  # searching | connected | paused
@@ -74,6 +75,7 @@ class Bridge:
 
     def set_connected(self, found, control: bool) -> None:
         self.connected = True
+        self.connected_at = time.monotonic()
         self.can_control = control
         self.touch()
         if found is None:
@@ -201,9 +203,9 @@ class Bridge:
                         continue
                 await self.driver.run(found)
             except Exception as e:  # noqa: BLE001 – Gerät weg, neu suchen
-                log.warning("Geräteverbindung: %s", e)
+                log.warning("Geräteverbindung: %s", str(e) or type(e).__name__)
             if self.connected:
-                log.info("Gerät getrennt")
+                log.info("Gerät getrennt nach %.0f s", time.monotonic() - self.connected_at)
             self.connected = False
             self.reading = {}
             self.status_changed()

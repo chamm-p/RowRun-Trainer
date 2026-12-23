@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 FRESH_S = 5
 SCAN_S = 6  # kurz, damit PM5/Laufband nie lange auf den Funk warten
+SETTLE_S = 6  # so lange muss PM5/Laufband verbunden sein, bevor gesucht wird: eine Suche direkt nach
+#               dem Verbinden fiel mit Abrissen der frischen Verbindung zusammen (PM5, nach 3 s)
 SILENT_S = 20  # verbunden, aber keine Pakete mehr (Sende-App beendet): neu suchen
 SEEN_S = 25  # so lange bleibt eine Uhr nach dem letzten Lebenszeichen in der Liste
 ABANDONED_S = 300  # App ohne Abmeldung geschlossen: Uhr freigeben
@@ -124,6 +126,11 @@ class HeartRate:
     def _abandoned(self) -> bool:
         return time.monotonic() - self.bridge.last_activity > ABANDONED_S
 
+    def _device_steady(self) -> bool:
+        """PM5/Laufband hat Vorrang: Uhr erst suchen und verbinden, wenn dessen Verbindung steht."""
+        b = self.bridge
+        return b.connected and (b.cfg.simulate or time.monotonic() - b.connected_at >= SETTLE_S)
+
     async def _rows(self) -> list[dict[str, Any]]:
         """Uhren in der Nähe, stärkstes Signal zuerst. PM5 und Laufband senden teils selbst Puls: nicht mitzählen."""
         if self.bridge.cfg.simulate:
@@ -160,8 +167,8 @@ class HeartRate:
             self._set("searching", want["name"])
         elif self.state != "choose":
             self._set("searching")
-        if not self.bridge.connected:
-            await self._wait(1)  # PM5/Laufband hat Vorrang: solange es sucht, bleibt der Funk frei
+        if not self._device_steady():
+            await self._wait(1)  # solange bleibt der Funk frei
             return
 
         row = None
@@ -170,8 +177,13 @@ class HeartRate:
             if time.monotonic() - ts > SEEN_S:
                 row = None
         if row is None:
+            if self._misses == 0 and not self.choosing:
+                log.info("Suche Pulsuhr")
             rows = await self._rows()
             if self.want is not want:
+                return
+            if not self._device_steady():
+                log.info("Gerät während der Suche getrennt – Pulsuhr wartet")
                 return
             hit = decide(rows, want["address"], want["name"], self._misses < self._patience, self.choosing)
             if isinstance(hit, list) and hit:

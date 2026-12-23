@@ -30,6 +30,10 @@ docker compose up -d --build
 - Am Mac: http://localhost:5173
 - Vom iPad/iPhone im Heimnetz: `http://<mac-name>.local:5173`
 
+Der Container liefert die fertig gebaute App aus. Nach Änderungen am Frontend neu bauen mit
+`docker compose restart frontend` und die Seite neu laden. Nicht während eines Trainings: Beim Neustart
+sind auch die Bridges kurz getrennt.
+
 Beim ersten Aufruf legst du das Admin-Konto an. Unter **Einstellungen** trägst du danach
 die öffentliche Adresse (die du über deinen Reverse-Proxy vergibst) und den Keycloak-Client ein.
 Die Seite zeigt die Werte für „Valid redirect URIs“ und „Web origins“ zum Kopieren an.

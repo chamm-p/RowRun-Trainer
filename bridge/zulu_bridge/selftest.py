@@ -148,6 +148,8 @@ async def radio() -> None:
     """Gerät und Uhr mit nachgebautem Funk: nie gleichzeitig suchen und verbinden, Gerät zuerst."""
     ble.RADIO_LOCK = asyncio.Lock()  # zur laufenden Schleife (Python 3.9)
     busy, overlaps, order = 0, [], []
+    scans: list[float] = []  # Suchläufe der Uhr
+    drop = False  # Gerät reißt während der nächsten Suche ab
 
     class Radio:
         async def __aenter__(self):
@@ -164,7 +166,12 @@ async def radio() -> None:
     class Scanner:
         @staticmethod
         async def discover(timeout, return_adv):
+            nonlocal drop
             async with Radio():
+                if timeout == hr.SCAN_S:
+                    scans.append(time.monotonic())
+                    if drop:
+                        drop, bridge.connected = False, False
                 adv = types.SimpleNamespace(local_name="Watch", service_uuids=[p.HRS_SERVICE], service_data={}, rssi=-50)
                 belt = types.SimpleNamespace(local_name="MyRun", service_uuids=[p.HRS_SERVICE, p.FTMS_SERVICE], service_data={}, rssi=-40)
                 return {x: (types.SimpleNamespace(name=x), v) for x, v in (("W", adv), ("T", belt))}
@@ -183,10 +190,11 @@ async def radio() -> None:
         async def start_notify(self, _uuid, handler):
             handler(None, bytearray([0, 120]))
 
-    before = sys.modules.get("bleak")
+    before, settle = sys.modules.get("bleak"), hr.SETTLE_S
+    hr.SETTLE_S = 0.5
     sys.modules["bleak"] = types.SimpleNamespace(BleakScanner=Scanner, BleakClient=Client)  # type: ignore[assignment]
     try:
-        bridge = types.SimpleNamespace(cfg=types.SimpleNamespace(simulate=False), connected=False,
+        bridge = types.SimpleNamespace(cfg=types.SimpleNamespace(simulate=False), connected=False, connected_at=0.0,
                                        last_activity=time.monotonic(), status_changed=lambda: None)
         watch = hr.HeartRate(bridge)  # type: ignore[arg-type]
         task = asyncio.create_task(watch.run())
@@ -197,7 +205,7 @@ async def radio() -> None:
         async def device():
             for _ in range(5):
                 async with ble.connect(types.SimpleNamespace(name="PM5"), lambda: None):
-                    bridge.connected = True
+                    bridge.connected, bridge.connected_at = True, time.monotonic()
                     await asyncio.sleep(0.01)
 
         await asyncio.gather(device(), *(ble.scan(1) for _ in range(5)))
@@ -207,14 +215,29 @@ async def radio() -> None:
             await asyncio.sleep(0.1)
         assert watch.state == "connected" and watch.address == "W" and watch.value() == 120, watch.payload()
         assert order[0] == "PM5" and not overlaps, (order, overlaps)
+        assert scans[0] - bridge.connected_at >= hr.SETTLE_S, "frische Verbindung des Geräts nicht stören"
         watch.use("X", None, "u1")  # Trainingsstart derselben Person: Verbindung bleibt
         await asyncio.sleep(0.05)
         assert watch.state == "connected"
         watch.release()
         await asyncio.sleep(1.2)
         assert watch.state == "off"
+
+        # Gerät reißt während der Suche ab (Log vom 23.12.2026): erst wieder das Gerät, dann die Uhr
+        drop = True
+        order.clear()
+        watch.use(None, None, "u1")
+        await asyncio.sleep(1.3)
+        assert not drop and not order and watch.state == "searching", (order, watch.payload())
+        bridge.connected, bridge.connected_at = True, time.monotonic()
+        for _ in range(40):
+            if watch.state == "connected":
+                break
+            await asyncio.sleep(0.1)
+        assert watch.state == "connected" and order == ["W"], (order, watch.payload())
         task.cancel()
     finally:
+        hr.SETTLE_S = settle
         if before is None:
             del sys.modules["bleak"]
         else:

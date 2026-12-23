@@ -57,9 +57,10 @@ services:
     image: node:22-alpine
     restart: unless-stopped
     working_dir: /app
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0 --port 5173"
+    # Gebaute App, damit sich die Seite im Training nie von selbst neu lädt.
+    # Nach Änderungen am Frontend: docker compose restart frontend
+    command: sh -c "npm install && npm run build && npm run preview"
     environment:
-      VITE_POLL: "1"
       BACKEND_URL: http://backend:8000
       MQTT_WS_URL: http://mosquitto:9001
     ports:
