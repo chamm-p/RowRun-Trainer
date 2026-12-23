@@ -6,8 +6,13 @@ Prüft Parser, Erkennungsregeln und die Sicherheitsregeln der Laufbandsteuerung.
 from __future__ import annotations
 
 import asyncio
+import sys
+import time
+import types
 
+from . import ble
 from . import protocol as p
+from .devices import hr
 from .devices.control import BeltController, BeltState
 
 
@@ -123,11 +128,106 @@ def belt_state() -> None:
     assert b.state(20.1) == "idle"
 
 
+def watch_choice() -> None:
+    """Bekannte oder einzige Uhr von selbst, bei mehreren eine Liste."""
+    a = {"address": "AA", "name": "iPhone", "rssi": -50}
+    b = {"address": "BB", "name": "Epix", "rssi": -60}
+    a2 = {**a, "address": "CC"}
+    assert hr.decide([], None, None, True, False) is None
+    assert hr.decide([a], None, None, True, False) is a
+    assert hr.decide([a, b], None, None, True, False) == [a, b]
+    assert hr.decide([a, b], "bb", None, True, False) is b
+    assert hr.decide([a2, b], "AA", "iPhone", True, False) is a2  # Adresse gewechselt
+    assert hr.decide([a, a2], "DD", "iPhone", True, False) == [a, a2]  # zwei gleiche Namen
+    assert hr.decide([b], "AA", "iPhone", True, False) is None  # eigene Uhr noch erwarten
+    assert hr.decide([b], "AA", "iPhone", False, False) is b
+    assert hr.decide([a], "AA", None, True, True) == [a]  # „Andere Uhr“: immer Liste
+
+
+async def radio() -> None:
+    """Gerät und Uhr mit nachgebautem Funk: nie gleichzeitig suchen und verbinden, Gerät zuerst."""
+    ble.RADIO_LOCK = asyncio.Lock()  # zur laufenden Schleife (Python 3.9)
+    busy, overlaps, order = 0, [], []
+
+    class Radio:
+        async def __aenter__(self):
+            nonlocal busy
+            busy += 1
+            if busy > 1:
+                overlaps.append(time.monotonic())
+            await asyncio.sleep(0.02)
+
+        async def __aexit__(self, *_):
+            nonlocal busy
+            busy -= 1
+
+    class Scanner:
+        @staticmethod
+        async def discover(timeout, return_adv):
+            async with Radio():
+                adv = types.SimpleNamespace(local_name="Watch", service_uuids=[p.HRS_SERVICE], service_data={}, rssi=-50)
+                belt = types.SimpleNamespace(local_name="MyRun", service_uuids=[p.HRS_SERVICE, p.FTMS_SERVICE], service_data={}, rssi=-40)
+                return {x: (types.SimpleNamespace(name=x), v) for x, v in (("W", adv), ("T", belt))}
+
+    class Client:
+        def __init__(self, device, disconnected_callback, timeout):
+            self.device, self.cb = device, disconnected_callback
+
+        async def connect(self):
+            async with Radio():
+                order.append(self.device.name)
+
+        async def disconnect(self):
+            pass
+
+        async def start_notify(self, _uuid, handler):
+            handler(None, bytearray([0, 120]))
+
+    before = sys.modules.get("bleak")
+    sys.modules["bleak"] = types.SimpleNamespace(BleakScanner=Scanner, BleakClient=Client)  # type: ignore[assignment]
+    try:
+        bridge = types.SimpleNamespace(cfg=types.SimpleNamespace(simulate=False), connected=False,
+                                       last_activity=time.monotonic(), status_changed=lambda: None)
+        watch = hr.HeartRate(bridge)  # type: ignore[arg-type]
+        task = asyncio.create_task(watch.run())
+        watch.use(None, None, "u1")
+        await asyncio.sleep(0.1)
+        assert not order and watch.state == "searching", "Uhr darf nicht vor dem Gerät verbinden"
+
+        async def device():
+            for _ in range(5):
+                async with ble.connect(types.SimpleNamespace(name="PM5"), lambda: None):
+                    bridge.connected = True
+                    await asyncio.sleep(0.01)
+
+        await asyncio.gather(device(), *(ble.scan(1) for _ in range(5)))
+        for _ in range(40):
+            if watch.state == "connected":
+                break
+            await asyncio.sleep(0.1)
+        assert watch.state == "connected" and watch.address == "W" and watch.value() == 120, watch.payload()
+        assert order[0] == "PM5" and not overlaps, (order, overlaps)
+        watch.use("X", None, "u1")  # Trainingsstart derselben Person: Verbindung bleibt
+        await asyncio.sleep(0.05)
+        assert watch.state == "connected"
+        watch.release()
+        await asyncio.sleep(1.2)
+        assert watch.state == "off"
+        task.cancel()
+    finally:
+        if before is None:
+            del sys.modules["bleak"]
+        else:
+            sys.modules["bleak"] = before
+
+
 def main() -> None:
     parsers()
     asyncio.run(control())
     belt_state()
-    print("✅ Selbsttest bestanden (Parser, Erkennung, Laufband-Sicherheit, Bandzustand, MyRun-Pakete)")
+    watch_choice()
+    asyncio.run(radio())
+    print("✅ Selbsttest bestanden (Parser, Erkennung, Pulsuhr-Wahl, Funk-Reihenfolge, Laufband-Sicherheit, Bandzustand, MyRun-Pakete)")
 
 
 if __name__ == "__main__":

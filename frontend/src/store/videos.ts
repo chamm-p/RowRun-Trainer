@@ -42,7 +42,9 @@ export const useVideos = create<VideoStore>((set, get) => ({
       const r = await api<{ configured: boolean; videos: Video[]; error: string | null; errors: VideoStore['errors']; media_token: string | null }>(
         '/api/videos',
       )
-      set({ videos: r.videos, configured: r.configured, error: r.error, errors: r.errors, mediaToken: r.media_token, loaded: true })
+      // NAS kurz weg: die bekannte Liste behalten, damit ein laufendes Video nicht verschwindet
+      if (r.error) set({ configured: r.configured, error: r.error, errors: r.errors, loaded: true })
+      else set({ videos: r.videos, configured: r.configured, error: null, errors: r.errors, mediaToken: r.media_token, loaded: true })
     } catch (e) {
       set({ error: (e as Error).message, loaded: true })
     } finally {

@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
+import errno
 import logging
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable, TypeVar
 
 import smbclient
+from smbclient import _pool as smb_pool
 from smbprotocol.exceptions import SMBException
 
 logger = logging.getLogger(__name__)
@@ -39,7 +42,11 @@ DEFAULT_SOURCE: dict[str, Any] = {
 
 _pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="smb")
 _session_lock = threading.Lock()
-_registered: set[tuple] = set()
+_generation = 0  # zählt jedes Verwerfen der Verbindung
+ATTEMPT_S = (20, 30)  # je Versuch; NAS-Platten brauchen zum Anlaufen manchmal über 10 s
+READ_RETRIES = 4
+
+T = TypeVar("T")
 
 
 class VideoSourceError(Exception):
@@ -107,10 +114,12 @@ def _unc(cfg: dict[str, Any], rel: str = "") -> str:
 
 
 def _session(cfg: dict[str, Any]) -> None:
-    key = (cfg["server"], int(cfg.get("port") or 445), cfg.get("username") or "", cfg.get("password") or "")
+    """Angemeldete Verbindung sicherstellen. Steht sie noch, kostet das nichts.
+
+    Muss vor jedem Zugriff laufen: Hat die NAS im Leerlauf getrennt, würde smbclient sonst von selbst
+    neu verbinden, aber ohne Benutzer und Passwort.
+    """
     with _session_lock:
-        if key in _registered:
-            return
         smbclient.register_session(
             cfg["server"],
             username=cfg.get("username") or None,
@@ -118,17 +127,65 @@ def _session(cfg: dict[str, Any]) -> None:
             port=int(cfg.get("port") or 445),
             connection_timeout=8,
         )
-        _registered.add(key)
+
+
+def _drop(generation: int | None = None) -> None:
+    """Verbindungen verwerfen, ohne auf die NAS zu warten (tote Verbindungen antworten nicht).
+
+    Mit ``generation`` nur, wenn das inzwischen niemand anderes getan hat. Threads, die noch auf
+    eine Antwort der alten Verbindung warten, brechen dadurch ab.
+    """
+    global _generation
+    if generation is not None and generation != _generation:
+        return
+    _generation += 1
+    cache = smb_pool._SMB_CONNECTIONS
+    for key in list(cache):
+        connection = cache.pop(key, None)
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                connection.disconnect(close=False)
 
 
 def reset_sessions() -> None:
     """Nach dem Ändern der Zugangsdaten: bestehende Verbindungen verwerfen."""
-    with _session_lock:
-        _registered.clear()
+    _drop()
+
+
+# Klare Antworten der NAS – ein neuer Versuch ändert daran nichts.
+_FINAL = ("STATUS_LOGON_FAILURE", "STATUS_ACCESS_DENIED", "STATUS_BAD_NETWORK_NAME", "STATUS_OBJECT_NAME_NOT_FOUND",
+          "STATUS_OBJECT_PATH_NOT_FOUND", "STATUS_ACCOUNT_", "STATUS_PASSWORD_",
+          "0xc000006d", "0xc0000022", "0xc00000cc", "0xc0000034", "0xc000003a")
+
+
+def _transient(e: BaseException) -> bool:
+    if isinstance(e, VideoSourceError):
+        return False
+    if isinstance(e, OSError) and e.errno in (errno.ENOENT, errno.EACCES, errno.ENOTDIR):
+        return False
+    msg = str(e)
+    return not any(s in msg for s in _FINAL)
+
+
+async def _once(fn: Callable[[], T], timeout: float) -> T:
+    return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(_pool, fn), timeout)
+
+
+async def _run(fn: Callable[[], T]) -> T:
+    """Zugriff auf die NAS; bei abgerissener Verbindung einmal neu verbinden und wiederholen."""
+    for attempt, timeout in enumerate(ATTEMPT_S):
+        generation = _generation
         try:
-            smbclient.reset_connection_cache()
-        except Exception:  # noqa: BLE001 – Cache war leer
-            pass
+            return await _once(fn, timeout)
+        except Exception as e:  # noqa: BLE001
+            if not _transient(e):
+                raise
+            await asyncio.to_thread(_drop, generation)
+            if attempt == len(ATTEMPT_S) - 1:
+                raise
+            logger.info("NAS-Verbindung weg (%s) – verbinde neu", str(e) or type(e).__name__)
+            await asyncio.sleep(0.5)
+    raise AssertionError("unerreichbar")
 
 
 def _wrap(e: Exception) -> VideoSourceError:
@@ -192,6 +249,8 @@ def _list_sync(cfg: dict[str, Any]) -> tuple[list[VideoFile], dict[str, str]]:
         try:
             files += _walk(cfg, prefix, skip)
         except Exception as e:  # noqa: BLE001
+            if _transient(e):
+                raise  # Verbindung weg: das ist kein falscher Ordner, _run versucht es neu
             logger.warning("Videoliste (%s) fehlgeschlagen: %s", kind, e)
             errors[kind] = str(_wrap(e))
     if not row and errors:
@@ -204,7 +263,7 @@ async def list_videos(cfg: dict[str, Any]) -> tuple[list[VideoFile], dict[str, s
     if not configured(cfg):
         return [], {}
     try:
-        return await asyncio.get_running_loop().run_in_executor(_pool, _list_sync, cfg)
+        return await _run(lambda: _list_sync(cfg))
     except VideoSourceError:
         raise
     except Exception as e:  # noqa: BLE001 – SMB-/Netzwerkfehler verständlich melden
@@ -234,7 +293,7 @@ async def explain(cfg: dict[str, Any], kind: str) -> str | None:
     """Genauere Meldung für den Verbindungstest (nur für Admins, nennt Ordnernamen der NAS)."""
     key = "folder_row" if kind == "pm5" else "folder"
     try:
-        return await asyncio.get_running_loop().run_in_executor(_pool, _explain_sync, cfg, key)
+        return await _run(lambda: _explain_sync(cfg, key))
     except Exception as e:  # noqa: BLE001 – dann bleibt es bei der allgemeinen Meldung
         logger.info("Ordnerprüfung nicht möglich: %s", e)
         return None
@@ -247,29 +306,47 @@ def _size_sync(cfg: dict[str, Any], rel: str) -> int:
 
 async def file_size(cfg: dict[str, Any], rel: str) -> int:
     try:
-        return await asyncio.get_running_loop().run_in_executor(_pool, _size_sync, cfg, rel)
+        return await _run(lambda: _size_sync(cfg, rel))
     except Exception as e:  # noqa: BLE001
         raise _wrap(e) from e
 
 
 async def read_range(cfg: dict[str, Any], rel: str, start: int, end: int) -> AsyncIterator[bytes]:
-    """Liest Bytes ``start`` bis einschließlich ``end`` in Blöcken."""
-    loop = asyncio.get_running_loop()
+    """Liest Bytes ``start`` bis einschließlich ``end`` in Blöcken.
 
-    def open_at():
+    Reißt die Verbindung mitten im Video ab, geht es nach dem Neuverbinden an derselben Stelle weiter.
+    """
+    f: Any = None
+    pos, fails = start, 0
+
+    def open_at() -> Any:
         _session(cfg)
-        f = smbclient.open_file(_unc(cfg, rel), mode="rb", share_access="r")
-        f.seek(start)
-        return f
+        handle = smbclient.open_file(_unc(cfg, rel), mode="rb", share_access="r")
+        handle.seek(pos)
+        return handle
 
-    f = await loop.run_in_executor(_pool, open_at)
     try:
-        remaining = end - start + 1
-        while remaining > 0:
-            data = await loop.run_in_executor(_pool, f.read, min(CHUNK, remaining))
+        while pos <= end:
+            generation = _generation
+            try:
+                if f is None:
+                    f = await _once(open_at, ATTEMPT_S[0])
+                data = await _once(lambda: f.read(min(CHUNK, end - pos + 1)), ATTEMPT_S[0])
+            except Exception as e:  # noqa: BLE001
+                fails += 1
+                if fails > READ_RETRIES or not _transient(e):
+                    raise
+                logger.info("Video-Stream unterbrochen (%s) – verbinde neu", str(e) or type(e).__name__)
+                f = None
+                await asyncio.to_thread(_drop, generation)
+                await asyncio.sleep(fails)
+                continue
             if not data:
                 break
-            remaining -= len(data)
+            fails = 0
+            pos += len(data)
             yield data
     finally:
-        await loop.run_in_executor(_pool, f.close)
+        if f is not None:
+            with contextlib.suppress(Exception):
+                await _once(f.close, 5)

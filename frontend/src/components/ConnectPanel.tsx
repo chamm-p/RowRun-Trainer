@@ -109,11 +109,9 @@ export function ConnectPanel({ kind, stage, bridge }: { kind: DeviceKind; stage:
   let hint: string | null = null
   if (stage === 'ready') {
     title = `${name ?? device} verbunden`
-    const hr = bridge?.hr
     hint =
       [
         bridge?.simulated && 'Bridge im Simulationsmodus',
-        hr && hr.state !== 'off' && (hr.state === 'connected' ? `Puls: ${hr.name}` : 'Pulssensor wird gesucht'),
         kind === 'myrun' && 'Start am Laufband startet sofort',
       ]
         .filter(Boolean)

@@ -1,4 +1,4 @@
-"""Geräte: Bridges (Pi), Live-Daten per WebSocket, Befehle, Pulssensor koppeln."""
+"""Geräte: Bridges (Pi), Live-Daten per WebSocket, Befehle, Pulsuhr."""
 
 from __future__ import annotations
 
@@ -108,24 +108,27 @@ async def treadmill_cmd(req: TreadmillCmd, user: User = Depends(current_user), d
 
 class SessionState(BaseModel):
     active: bool
+    # auto: gemerkte oder einzige Uhr · pick: diese Uhr · choose: Liste zeigen · off: ohne Puls
+    hr: Literal["auto", "pick", "choose", "off"] = "auto"
+    name: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, max_length=64)
 
 
 @router.post("/devices/{kind}/session")
 async def device_session(kind: Kind, req: SessionState, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    """Training beginnt/endet: Bridge verbindet den Pulssensor dieser Person bzw. gibt ihn frei."""
+    """Trainingsseite offen bzw. verlassen: Bridge verbindet die Pulsuhr dieser Person oder gibt sie frei."""
     name = hub.bridge_for(kind)
     if not name:
         return {"ok": False, "bridge": None}
-    if not req.active:
+    if not req.active or req.hr == "off":
         return {**await hub.command(name, {"type": "release_hr"}), "bridge": name}
-    p = await get_profile(db, user)
-    mode = p.hr_sensor_mode or "off"
-    if mode == "off":
-        return {"ok": True, "bridge": name, "hr": "off"}
-    payload = {"type": "use_hr"}
-    if mode == "paired":
+    payload = {"type": "use_hr", "mode": req.hr, "user": str(user.id)}
+    if req.hr == "pick":
+        payload |= {"address": req.address, "name": req.name}
+    elif req.hr == "auto":  # zuletzt benutzte Uhr bevorzugen
+        p = await get_profile(db, user)
         payload |= {"address": p.hr_sensor_address, "name": p.hr_sensor_name}
-    return {**await hub.command(name, payload), "bridge": name, "hr": mode}
+    return {**await hub.command(name, payload), "bridge": name, "hr": req.hr}
 
 
 @router.post("/bridges/{name}/{action}")
@@ -147,16 +150,7 @@ async def forget_bridge(name: str, _: User = Depends(require_admin)):
     await hub.forget(name)
 
 
-# ───────────── Pulssensor ─────────────
-
-
-@router.post("/devices/scan-hr")
-async def scan_hr(_: User = Depends(current_user)):
-    if not hub.connected:
-        raise HTTPException(503, "MQTT-Broker nicht verbunden")
-    if not any(v["online"] for v in hub.snapshot()):
-        raise HTTPException(409, "Keine Bridge online – ohne Pi kann nicht gesucht werden")
-    return {"sensors": await hub.scan_hr()}
+# ───────────── Pulsuhr merken ─────────────
 
 
 class HrSensorIn(BaseModel):

@@ -5,7 +5,6 @@ Themen (KONZEPT.md §2):
   zulu/<bridge>/live     Messwerte, 2 × pro Sekunde, solange das Gerät verbunden ist
   zulu/<bridge>/cmd      Befehle vom Backend
   zulu/<bridge>/cmd/ack  Antwort auf Befehle
-  zulu/<bridge>/scan     gefundene Pulssensoren
 """
 
 from __future__ import annotations
@@ -19,14 +18,14 @@ from typing import Any
 
 import aiomqtt
 
-from .ble import Discovery, scan_hr
+from .ble import Discovery
 from .config import Config
 from .devices import make_driver
 from .devices.hr import HeartRate
 
 log = logging.getLogger(__name__)
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 LIVE_INTERVAL_S = 0.5
 STATUS_HEARTBEAT_S = 30
 CMD_MAX_AGE_S = 10  # ältere Befehle (z. B. nach einem Verbindungsabbruch) werden verworfen
@@ -104,7 +103,7 @@ class Bridge:
             "known": None if self.cfg.simulate else self.discovery.known,
             "control": self.can_control and self.connected,
             "max_speed_kmh": self.cfg.max_speed_kmh if self.cfg.device == "myrun" else None,
-            "hr": {"state": self.hr.state, "name": self.hr.name},
+            "hr": self.hr.payload(),
             "ts": time.time(),
         }
 
@@ -227,11 +226,9 @@ class Bridge:
                     raise ValueError("Gerät nicht verbunden")
                 result = await self.driver.command(data)
             elif kind == "use_hr":
-                self.hr.use(data.get("address"), data.get("name"))
+                self.hr.use(data.get("address"), data.get("name"), data.get("user"), data.get("mode") or "auto")
             elif kind == "release_hr":
                 self.hr.release()
-            elif kind == "scan_hr":
-                asyncio.create_task(self._scan_hr(data.get("request")))
             elif kind == "rediscover":
                 self._wake.set()
                 self.discovery.forget()
@@ -256,18 +253,6 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             log.warning("Befehl %s abgelehnt: %s", kind, e)
             await self.publish("cmd/ack", {"id": cid, "type": kind, "ok": False, "error": str(e)}, qos=1)
-
-    async def _scan_hr(self, request: str | None) -> None:
-        if self.cfg.simulate:
-            await asyncio.sleep(2)
-            sensors = [{"name": "Simulierter Pulsgurt", "address": "sim-hr", "rssi": -50}]
-        else:
-            try:
-                sensors = await scan_hr(10)
-            except Exception as e:  # noqa: BLE001
-                log.warning("Pulssensor-Suche: %s", e)
-                sensors = []
-        await self.publish("scan", {"request": request, "sensors": sensors}, qos=1)
 
     async def _rest_pm5(self) -> None:
         """PM5 ruht: Nicht von selbst neu verbinden – jede Verbindung hält ihn wach und leert die Batterie.

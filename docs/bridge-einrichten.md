@@ -55,11 +55,16 @@ journalctl -u zulu-bridge -f
 Im Protokoll sollte „MQTT verbunden“ stehen und, sobald das Gerät an ist, „Gerät verbunden“.
 In der App erscheint die Bridge unter **Einstellungen → Geräte** und auf der Startseite.
 
-## 3. Pulssensor koppeln
+## 3. Pulsuhr
 
-**Einstellungen → Pulssensor → Sensor suchen**, dabei an der Uhr die Pulsübertragung starten
-(Garmin: „Herzfrequenz übertragen“). Den gefundenen Sensor antippen. Beim Training verbindet
-sich der Pi am Gerät dann mit diesem Sensor und gibt ihn danach wieder frei.
+Einzurichten ist nichts. Auf der Trainingsseite verbindet sich zuerst PM5 oder Laufband, danach
+fordert die App auf, die Uhr bereit zu machen:
+
+- **Apple Watch:** eine Sende-App starten, die den Puls als Bluetooth-Sensor überträgt (z. B. HeartCast).
+- **Garmin:** „Herzfrequenz übertragen“ einschalten.
+
+Der Pi verbindet die zuletzt benutzte oder die einzige Uhr von selbst. Senden mehrere, zeigt die App
+eine Liste. Nach dem Training ist die Uhr wieder frei. Dafür braucht der Pi die Bridge ab 0.7.0.
 
 ## 4. Training
 

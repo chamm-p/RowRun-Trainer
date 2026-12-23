@@ -34,6 +34,7 @@ import type { PlanSession } from '../store/plan'
 import { fmtLevel, useProfile } from '../store/profile'
 import { VideoPicker } from '../components/VideoPicker'
 import { ConnectPanel, useConnection } from '../components/ConnectPanel'
+import { WatchPanel, useRememberWatch } from '../components/WatchPanel'
 import { SafetyClipDialog } from '../components/SafetyClip'
 import { Running } from './LiveRunning'
 import { ExtrasLinks } from '../components/ExtrasLinks'
@@ -78,6 +79,7 @@ function useRequestedWorkout(kind: DeviceKind): { workout?: Workout; loading: bo
 function LiveFor({ kind }: { kind: DeviceKind }) {
   const dev = useLive((s) => s.devices[kind])
   const requested = useRequestedWorkout(kind)
+  useRememberWatch(kind)
   const workout =
     (dev.phase === 'idle' ? requested.workout : dev.workout) ?? workoutById(DEFAULT_WORKOUT[kind])!
   // Solange diese Seite offen ist, soll die Bridge verbunden bleiben. Sonst trennt sie
@@ -313,13 +315,14 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
   const profile = useProfile((s) => s.profile)
   const navigate = useNavigate()
   const [clipOk, setClipOk] = useState(kind !== 'myrun' || demo)
+  const [noPulse, setNoPulse] = useState(false)
   const ready = stage === 'ready'
   const workout = base.freeSetup ? freeWorkout(kind, goal ?? FREE_DEFAULTS[kind]) : base
   const theme = THEME[kind]
   const canStart = demo || ready
   const begin = (fromBelt = false) => {
     if (!fromBelt) unlockAudio()
-    start(kind, workout, { control: controlFor(workout, demo || !!bridge?.control), countdown: fromBelt ? false : undefined, demo })
+    start(kind, workout, { control: controlFor(workout, demo || !!bridge?.control), countdown: fromBelt ? false : undefined, demo, noPulse })
   }
 
   // Start am Laufband (grün → rot) startet die Einheit ohne Countdown. Nur auf einen Wechsel
@@ -363,7 +366,7 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
       {workout.assessment && (
         <div className="rounded-xl border border-line bg-panel/60 px-3 py-2 text-sm text-slate-300">
           Nach dem Warm-up 5 min im <b className="text-white">normalen Tempo</b> – du könntest dich noch unterhalten.
-          Pulssensor nötig.
+          Pulsuhr nötig.
           {!profile?.complete && (
             <>
               {' '}
@@ -380,7 +383,10 @@ function PreStart({ kind, workout: base }: { kind: DeviceKind; workout: Workout 
           Demo ohne Gerät – alle Werte sind simuliert
         </div>
       ) : (
-        <ConnectPanel kind={kind} stage={stage} bridge={bridge} />
+        <>
+          <ConnectPanel kind={kind} stage={stage} bridge={bridge} />
+          <WatchPanel kind={kind} ready={ready} bridge={bridge} off={noPulse} setOff={setNoPulse} />
+        </>
       )}
 
       {!phone && <VideoPicker kind={kind} />}

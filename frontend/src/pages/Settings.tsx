@@ -25,7 +25,7 @@ import { useVideos } from '../store/videos'
 import { useFeatures } from '../store/features'
 import { Card, SectionTitle } from '../components/ui'
 import { inputClass } from './Login'
-import { DevicesSection, HeartRateSection } from './SettingsDevices'
+import { DevicesSection } from './SettingsDevices'
 
 interface SettingsData {
   public_base_url: string
@@ -135,7 +135,6 @@ export default function Settings() {
       </section>
 
       <ProfileSection />
-      <HeartRateSection />
       <DevicesSection isAdmin={isAdmin} />
 
       {isAdmin && <TrainingFeatures />}

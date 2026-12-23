@@ -6,6 +6,13 @@ import { api } from '../auth/api'
 import { useAuth } from '../auth/store'
 import type { DeviceKind } from './types'
 
+/** Pulsuhr oder Pulsgurt in der Nähe. */
+export interface WatchInfo {
+  name: string
+  address: string
+  rssi: number | null
+}
+
 export interface BridgeView {
   bridge: string
   kind: DeviceKind
@@ -16,7 +23,12 @@ export interface BridgeView {
   known?: { name: string; address: string } | null // gemerktes Gerät der Bridge; fehlt bei Bridges vor 0.4.0
   control: boolean
   max_speed_kmh: number | null
-  hr: { state: 'off' | 'searching' | 'connected'; name: string | null } | null
+  hr: {
+    state: 'off' | 'searching' | 'choose' | 'connected'
+    name: string | null
+    address?: string | null
+    sensors?: WatchInfo[] // bei „choose“: Uhren zur Auswahl; fehlt bei Bridges vor 0.7.0
+  } | null
   version: string | null
   last_seen: number | null
 }
@@ -161,8 +173,18 @@ export function connectDevices(on: boolean) {
 
 // ───────────── Befehle ─────────────
 
-export function setDeviceSession(kind: DeviceKind, active: boolean) {
-  return api(`/api/devices/${kind}/session`, { body: { active } }).catch(() => {})
+const hrUser: Partial<Record<DeviceKind, boolean>> = {}
+/** Hat diese App die Pulsuhr an diesem Gerät angefordert (und nicht ein anderes iPad)? */
+export const heartRateUser = (kind: DeviceKind) => !!hrUser[kind]
+
+/** Pulsuhr anfordern (auto: gemerkte oder einzige, pick: diese, choose: Liste) oder freigeben. */
+export function setDeviceSession(
+  kind: DeviceKind,
+  active: boolean,
+  watch: { hr?: 'auto' | 'pick' | 'choose'; address?: string; name?: string | null } = {},
+) {
+  hrUser[kind] = active
+  return api(`/api/devices/${kind}/session`, { body: { active, ...watch } }).catch(() => {})
 }
 
 export function bridgeAction(bridge: string, action: 'rediscover' | 'reconnect' | 'pause' | 'resume' | 'wake') {

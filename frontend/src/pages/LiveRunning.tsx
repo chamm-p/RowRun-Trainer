@@ -33,6 +33,8 @@ import { ADJUST_RANGE, ADJUST_STEP, useLive, type DeviceLive } from '../live/sto
 import type { DeviceKind, LiveSample } from '../live/types'
 import { usePrefs } from '../store/prefs'
 import { useProfile } from '../store/profile'
+import { bridgeFor, useDevices } from '../live/devices'
+import { WatchList } from '../components/WatchPanel'
 import { streamUrl, useVideoChoice, useVideos } from '../store/videos'
 
 export function targetLabel(kind: DeviceKind, s: Step): string {
@@ -541,12 +543,20 @@ function BottomBar({ kind, workout, dev, phone, overlay = false }: { kind: Devic
 /** Hinweise direkt über der Bedienleiste: angekündigte Änderung, Fehler der Steuerung. */
 function Notices({ dev }: { dev: DeviceLive }) {
   const error = useControlError(dev)
+  const kind = dev.status.kind
+  const watches = useDevices((s) => (dev.status.simulated ? null : bridgeFor(kind, s.bridges)?.hr))
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2 space-y-2 px-3">
       {dev.beltWait && dev.phase === 'running' && (
         <div className="mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl border border-amber-300/40 bg-black/80 px-3 py-1.5 text-sm font-semibold text-amber-200">
           <span className="h-2 w-2 animate-pulse rounded-full bg-amber-300" />
           Band läuft an – die Zeit startet, sobald es sich bewegt
+        </div>
+      )}
+      {watches?.state === 'choose' && !!watches.sensors?.length && (
+        <div className="pointer-events-auto mx-auto max-w-sm rounded-xl border border-line bg-black/85 p-3">
+          <div className="mb-2 text-center text-sm font-semibold text-white">Welche Uhr ist deine?</div>
+          <WatchList kind={kind} sensors={watches.sensors} compact />
         </div>
       )}
       <PendingBanner dev={dev} />
@@ -621,9 +631,13 @@ function TrainingVideo({ kind, workout, dev, phone, fill }: { kind: DeviceKind; 
   const videoId = useVideoChoice((s) => s.ids[kind] ?? null)
   const { videos, loaded, load, update, mediaToken } = useVideos()
   const [expanded, setExpanded] = useState(false)
+  const sourceError = useVideos((s) => s.error)
   useEffect(() => {
     if (!loaded) load().catch(() => {})
-  }, [loaded, load])
+    if (!sourceError) return
+    const t = setInterval(() => load().catch(() => {}), 20_000) // NAS war weg: weiter versuchen
+    return () => clearInterval(t)
+  }, [loaded, load, sourceError])
   const video = videos.find((v) => v.id === videoId)
   if (!video) return null
   const cur = dev.current

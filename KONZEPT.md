@@ -55,7 +55,7 @@ in MQTT.
   Alles andere ergibt sich automatisch oder wird in der Web-App eingestellt:
   - Bridge-Name = Hostname des Pi (z. B. `zulu-rower`)
   - Geräteadresse: wird automatisch gefunden (siehe unten)
-  - Pulssensor: wird pro Nutzer in der Web-App gekoppelt (Abschnitt 5)
+  - Pulssensor: verbindet sich beim Trainingsstart (Abschnitt 5)
   - MQTT-Zugang: wird bei der ersten Anmeldung der Bridge vergeben (Abschnitt 15)
 
 ### Automatische Geräteerkennung
@@ -98,11 +98,10 @@ Die Bridge sucht selbst nach dem Gerätetyp aus der Config. Man muss keine Adres
 | `zulu/<bridge>/event` | `session_start`, `split`, `session_end` mit Summen | bei Ereignis |
 | `zulu/<bridge>/cmd` | Befehle vom Backend (`load_workout`, `set_speed`, `stop`) | bei Bedarf |
 | `zulu/<bridge>/cmd/ack` | Bestätigung und Fehler | bei Bedarf |
-| `zulu/<bridge>/scan` | Ergebnis einer Suche nach Pulssensoren (Name, Adresse, Signal) | auf Anfrage |
 | `zulu/enroll/<bridge>` | erste Anmeldung einer neuen Bridge (Abschnitt 15) | einmalig |
 
-Befehle über `cmd` zur Gerätesuche: `rediscover` (Gerät neu suchen), `scan_hr` (Pulssensoren
-in der Nähe suchen), `use_hr` (diesen Pulssensor für die laufende Session verbinden).
+Befehle über `cmd` zur Gerätesuche: `rediscover` (Gerät neu suchen), `use_hr` (Pulsuhr
+suchen und verbinden), `release_hr` (Pulsuhr freigeben).
 
 Beispiel für `live`:
 ```json
@@ -162,28 +161,21 @@ Apple Watch (mit App) und jeder Brustgurt ohne weiteren Aufwand. In Phase 0 beid
 Der PM5 kann einen BLE-Pulssensor auch selbst koppeln. Das ist eine Alternative auf dem
 Ruderergometer, falls zwei Verbindungen den Pi überfordern.
 
-### Pulssensor über die Web-App koppeln
+### Pulsuhr beim Trainingsstart verbinden
 
-Der Pulssensor gehört zu einer **Person**, nicht zu einem Pi. Deshalb wird er im Profil
-eingestellt und nicht in der Config der Bridge.
+Die Pulsuhr gehört zu einer **Person**, nicht zu einem Pi. Einzustellen ist nichts:
 
-1. In der Web-App unter *Profil → Pulssensor* auf „Suchen“ tippen und die Übertragung an der Uhr
-   starten.
-2. Das Backend schickt `scan_hr` an alle Bridges. Diese suchen ca. 15 s nach Geräten mit
-   Herzfrequenz-Service und melden die Treffer.
-3. Die App zeigt die Liste (Name, Signalstärke, welcher Pi ihn sieht). Man wählt seinen Sensor
-   aus und kann ihn benennen („Meine Garmin“). Mehrere Sensoren pro Person sind möglich.
-4. Beim Training schickt das Backend der aktiven Bridge `use_hr` mit dem Sensor der Person,
-   die trainiert. Die Bridge verbindet sich nur dann und trennt nach der Session wieder.
-5. Die Live-Ansicht zeigt den Pulsstatus (verbunden / nicht gefunden) mit „Erneut versuchen“.
+1. Auf der Trainingsseite verbindet sich zuerst PM5 oder Laufband. Es hat beim Funk immer Vorrang.
+2. Danach fordert die App auf, die Uhr anzulegen und die Übertragung zu starten, und schickt der
+   Bridge `use_hr`.
+3. Die zuletzt benutzte oder die einzige Uhr verbindet die Bridge selbst. Bei mehreren meldet sie
+   eine Liste im Status (`hr.state = choose`), und man wählt in der App.
+4. Die App merkt sich die verbundene Uhr im Profil. Nach der Session gibt `release_hr` sie frei.
 
 **Wichtig für die Apple Watch:** iPhone und Apple Watch wechseln ihre Bluetooth-Adresse
 regelmäßig (Datenschutz). Ein Sensor wird deshalb über **Adresse und Name** wiedererkannt:
 zuerst die gespeicherte Adresse, sonst der gespeicherte Name. Die Garmin hat in der Regel eine
 feste Adresse. Phase 0 prüft, wie sich beide Uhren verhalten.
-
-Option für einen einzelnen Nutzer: „Jeden Pulssensor in der Nähe verwenden“. Das ist bequem,
-bei mehreren Personen im Raum aber nicht eindeutig.
 
 ---
 

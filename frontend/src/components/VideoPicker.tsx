@@ -23,6 +23,13 @@ export function VideoPicker({ kind }: { kind: DeviceKind }) {
     load()
   }, [load])
 
+  // NAS schläft oder war kurz weg: von selbst weiter versuchen, solange die Auswahl offen ist
+  useEffect(() => {
+    if (!error) return
+    const t = setInterval(() => load(), 15_000)
+    return () => clearInterval(t)
+  }, [error, load])
+
   const selected = videos.find((v) => v.id === videoId) ?? null
 
   return (
@@ -55,7 +62,9 @@ export function VideoPicker({ kind }: { kind: DeviceKind }) {
           )}
         </p>
       ) : error ? (
-        <p className="mt-2 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</p>
+        <p className="mt-2 rounded-xl border border-rose-400/30 bg-rose-500/10 p-3 text-sm text-rose-200">
+          {error} <span className="text-rose-200/70">Es wird weiter versucht.</span>
+        </p>
       ) : (
         <>
           <div className="mt-2 flex gap-3 overflow-x-auto pb-1">

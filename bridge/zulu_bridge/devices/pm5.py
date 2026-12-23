@@ -6,6 +6,7 @@ import logging
 import time
 
 from .. import protocol as p
+from ..ble import connect
 from . import Driver
 
 log = logging.getLogger(__name__)
@@ -16,8 +17,6 @@ IDLE_AFTER_S = 3.0
 
 class PM5(Driver):
     async def run(self, found) -> None:
-        from bleak import BleakClient
-
         self._lost.clear()
         # Der PM5 sendet nach dem Aufhören weiter die letzten Werte (Tempo, Schlagzahl).
         # Steht die Zeit still oder meldet er "nicht rudernd", gilt der Ruderer als ruhend.
@@ -26,7 +25,7 @@ class PM5(Driver):
         def idle() -> bool:
             return not last["rowing"] or time.monotonic() - last["changed"] > IDLE_AFTER_S
 
-        async with BleakClient(found.device, disconnected_callback=lambda _c: self._lost.set()) as client:
+        async with connect(found.device, self._lost.set) as client:
             # Statusdaten alle 500 ms (0 = 1 s, 1 = 500 ms, 2 = 250 ms, 3 = 100 ms)
             try:
                 await client.write_gatt_char(p.C2_SAMPLE_RATE, bytes([1]), response=True)

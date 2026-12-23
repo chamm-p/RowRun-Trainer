@@ -1,13 +1,17 @@
-"""Bluetooth-Suche: Gerät automatisch finden, merken, Pulssensoren suchen.
+"""Bluetooth: Geräte suchen, verbinden und merken.
 
-BlueZ erlaubt nur eine Suche gleichzeitig. Alle Suchen laufen deshalb über ``SCAN_LOCK``.
+BlueZ bricht Verbindungsversuche ab, wenn gleichzeitig gesucht wird, und erlaubt nur eine Suche.
+Jede Suche und jeder Verbindungsaufbau läuft deshalb über ``RADIO_LOCK``. Stehende Verbindungen
+(PM5 und Pulsuhr) laufen danach parallel.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,7 +20,7 @@ from .protocol import classify
 
 log = logging.getLogger(__name__)
 
-SCAN_LOCK = asyncio.Lock()
+RADIO_LOCK = asyncio.Lock()
 
 
 @dataclass
@@ -32,7 +36,7 @@ async def scan(timeout: float) -> list[dict[str, Any]]:
     """Sucht Geräte und ordnet sie zu. Sortiert nach Signalstärke (stärkstes zuerst)."""
     from bleak import BleakScanner
 
-    async with SCAN_LOCK:
+    async with RADIO_LOCK:
         found = await BleakScanner.discover(timeout=timeout, return_adv=True)
     rows = []
     for address, (device, adv) in found.items():
@@ -45,6 +49,22 @@ async def scan(timeout: float) -> list[dict[str, Any]]:
         })
     rows.sort(key=lambda r: r["rssi"], reverse=True)
     return rows
+
+
+@contextlib.asynccontextmanager
+async def connect(device: Any, on_lost: Callable[[], None], timeout: float = 20) -> AsyncIterator[Any]:
+    """Verbinden, ohne dass eine Suche oder eine andere Verbindung dazwischenfunkt. Trennt am Ende."""
+    from bleak import BleakClient
+
+    client = BleakClient(device, disconnected_callback=lambda _c: on_lost(), timeout=timeout)
+    try:
+        async with RADIO_LOCK:
+            # Auch das Auslesen der Dienste begrenzen, sonst bliebe der Funk für alle gesperrt
+            await asyncio.wait_for(client.connect(), timeout=timeout + 10)
+        yield client
+    finally:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(client.disconnect(), timeout=10)
 
 
 def best(rows: list[dict[str, Any]], kind: str) -> Found | None:
@@ -107,7 +127,7 @@ class Discovery:
         epoch = self._epoch
         known = self.known
         if known:
-            async with SCAN_LOCK:
+            async with RADIO_LOCK:
                 device = await BleakScanner.find_device_by_address(known["address"], timeout=10)
             if epoch != self._epoch:
                 return None  # inzwischen verworfen: neu suchen
@@ -124,32 +144,3 @@ class Discovery:
         self.misses = 0
         self._found_epoch = epoch
         return hit
-
-
-async def scan_hr(timeout: float = 12) -> list[dict[str, Any]]:
-    rows = await scan(timeout)
-    return [
-        {"name": r["name"], "address": r["address"], "rssi": r["rssi"]}
-        for r in rows if "hr" in r["kinds"]
-    ]
-
-
-async def find_hr(address: str | None, name: str | None) -> Found | None:
-    """Pulssensor wiedererkennen: zuerst über die Adresse, sonst über den Namen.
-
-    Ohne Adresse und Namen: jeder Pulssensor in der Nähe (stärkstes Signal).
-    Apple Watch und iPhone wechseln ihre Adresse regelmäßig, deshalb zählt der Name mit.
-    """
-    rows = [r for r in await scan(10) if "hr" in r["kinds"]]
-    if address:
-        for r in rows:
-            if r["address"].lower() == address.lower():
-                return Found(r["device"], r["address"], r["name"], r["rssi"], "Adresse")
-    if name:
-        for r in rows:
-            if r["name"] == name:
-                return Found(r["device"], r["address"], r["name"], r["rssi"], "Name")
-    if not address and not name and rows:
-        r = rows[0]
-        return Found(r["device"], r["address"], r["name"], r["rssi"], "stärkstes Signal")
-    return None

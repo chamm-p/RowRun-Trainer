@@ -23,6 +23,7 @@ interface Props {
 
 const MIN_RATE = 0.5
 const MAX_RATE = 2
+const RETRY_S = [1, 3, 8, 15, 30] // Wartezeiten vor neuen Ladeversuchen
 
 /**
  * Laufvideo als Kulisse. Ein einziges <video>-Element, das zwischen eingebettet und Vollbild
@@ -34,6 +35,11 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
   const [muted, setMuted] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const position = useRef(start) // hier geht es nach einem Abbruch weiter
+  const fails = useRef(0)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(retryTimer.current), [])
   const progress = useRef(onProgress)
   progress.current = onProgress
 
@@ -46,8 +52,22 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
   const onLoaded = () => {
     const v = video.current
     if (!v) return
-    if (start > 0 && start < v.duration - 5) v.currentTime = start
+    if (position.current > 0 && position.current < v.duration - 5) v.currentTime = position.current
+    setRetrying(false)
     setReady(true)
+  }
+
+  // Verbindung zur NAS abgerissen: neu laden und an derselben Stelle weiterspielen
+  const onError = () => {
+    setReady(false)
+    if (fails.current >= RETRY_S.length) {
+      setRetrying(false)
+      setError('Das Video lässt sich nicht abspielen. Entweder ist die NAS nicht erreichbar, oder dieses Gerät kann das Format nicht (am sichersten: MP4 mit H.264).')
+      return
+    }
+    setRetrying(true)
+    clearTimeout(retryTimer.current)
+    retryTimer.current = setTimeout(() => video.current?.load(), RETRY_S[fails.current++] * 1000)
   }
 
   // Abspielen/Pausieren mit dem Training
@@ -118,13 +138,24 @@ export function VideoPlayer({ src, start, playing, rate, onProgress, expanded, o
         playsInline
         preload="auto"
         onLoadedMetadata={onLoaded}
-        onError={() => setError('Das Video lässt sich nicht abspielen. Entweder ist die NAS nicht erreichbar, oder dieses Gerät kann das Format nicht (am sichersten: MP4 mit H.264).')}
+        onTimeUpdate={(e) => {
+          if (!ready || e.currentTarget.currentTime <= 0) return
+          position.current = e.currentTarget.currentTime
+          fails.current = 0
+        }}
+        onError={onError}
         className={clsx('block w-full bg-black object-cover', expanded || fill ? 'h-full' : 'aspect-video')}
       />
 
       {error && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6 text-center text-sm text-slate-300">
           {error}
+        </div>
+      )}
+
+      {retrying && (
+        <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/70 px-3 py-1.5 text-sm text-slate-200">
+          Video wird neu verbunden …
         </div>
       )}
 

@@ -72,7 +72,6 @@ class Hub:
         self.live: dict[str, dict[str, Any]] = {}
         self.listeners: set[asyncio.Queue] = set()
         self._acks: dict[str, asyncio.Future] = {}
-        self._scans: dict[str, list[dict[str, Any]]] = {}
 
     @property
     def connected(self) -> bool:
@@ -89,7 +88,7 @@ class Hub:
                 ) as client:
                     self.client = client
                     log.info("MQTT verbunden (%s:%d)", MQTT_HOST, MQTT_PORT)
-                    for sub in ("status", "live", "scan", "cmd/ack"):
+                    for sub in ("status", "live", "cmd/ack"):
                         await client.subscribe(f"zulu/+/{sub}", qos=1 if sub != "live" else 0)
                     self._broadcast({"type": "bridges", "bridges": self.snapshot()})
                     async for msg in client.messages:
@@ -124,11 +123,6 @@ class Hub:
             data["received"] = now
             self.live[name] = data
             self._broadcast({"type": "live", "bridge": name, "kind": data.get("kind"), "data": data})
-        elif sub == "scan":
-            req = data.get("request")
-            if req in self._scans:
-                for s in data.get("sensors") or []:
-                    self._scans[req].append({**s, "bridge": name})
         elif sub == "cmd/ack":
             fut = self._acks.pop(str(data.get("id")), None)
             if fut and not fut.done():
@@ -202,29 +196,6 @@ class Hub:
             return {"id": cid, "ok": False, "error": "Bridge antwortet nicht"}
         finally:
             self._acks.pop(cid, None)
-
-    async def scan_hr(self, seconds: float = 14) -> list[dict[str, Any]]:
-        if self.client is None:
-            raise RuntimeError("MQTT-Broker nicht verbunden")
-        bridges = [v["bridge"] for v in self.snapshot() if v["online"]]
-        if not bridges:
-            return []
-        req = uuid.uuid4().hex[:12]
-        self._scans[req] = []
-        try:
-            for b in bridges:
-                await self.client.publish(
-                    f"zulu/{b}/cmd", json.dumps({"type": "scan_hr", "request": req, "id": req, "ts": time.time()}), qos=1
-                )
-            await asyncio.sleep(seconds)
-            found: dict[str, dict[str, Any]] = {}
-            for s in self._scans[req]:
-                key = s.get("address") or s.get("name")
-                if key not in found or (s.get("rssi") or -999) > (found[key].get("rssi") or -999):
-                    found[key] = s
-            return sorted(found.values(), key=lambda s: -(s.get("rssi") or -999))
-        finally:
-            self._scans.pop(req, None)
 
 
 hub = Hub()

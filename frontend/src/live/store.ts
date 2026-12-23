@@ -73,7 +73,7 @@ interface LiveStore {
   devices: Record<DeviceKind, DeviceLive>
   simSpeed: number // Zeitraffer für die Simulation (1 = Echtzeit)
   setSimSpeed: (n: number) => void
-  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode; countdown?: boolean; demo?: boolean }) => void
+  start: (kind: DeviceKind, workout: Workout, opts?: { control?: ControlMode; countdown?: boolean; demo?: boolean; noPulse?: boolean }) => void
   pause: (kind: DeviceKind) => void
   resume: (kind: DeviceKind) => void
   stop: (kind: DeviceKind) => void
@@ -506,7 +506,7 @@ export const useLive = create<LiveStore>((set, get) => {
       delete payloads[kind]
       const dev = get().devices[kind]
       sources[kind] = real ? 'bridge' : 'sim'
-      if (real) setDeviceSession(kind, true) // Bridge verbindet den Pulssensor dieser Person
+      if (real) setDeviceSession(kind, !opts?.noPulse) // läuft die Uhr schon, ändert das nichts
       // Mit echter Bridge nur steuern, wenn das Laufband es kann.
       const canControl = !real || !!bridgeFor(kind)?.control
       const mode: ControlMode = kind === 'myrun' && canControl ? (opts?.control ?? 'off') : 'off'

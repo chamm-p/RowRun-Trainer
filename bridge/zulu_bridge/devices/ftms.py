@@ -17,6 +17,7 @@ import time
 from typing import Any
 
 from .. import protocol as p
+from ..ble import connect
 from . import Driver
 from .control import BeltController, BeltState
 
@@ -147,10 +148,8 @@ class Treadmill(TreadmillBase):
     # ───────────── Verbindung ─────────────
 
     async def run(self, found) -> None:
-        from bleak import BleakClient
-
         self._lost.clear()
-        async with BleakClient(found.device, disconnected_callback=lambda _c: self._lost.set()) as client:
+        async with connect(found.device, self._lost.set) as client:
             self.client = client
             self._controlled = self._started = False
             self._incline = None
